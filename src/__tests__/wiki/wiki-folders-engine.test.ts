@@ -4,7 +4,7 @@
 // single-folder engine wrote. With a row, index.md in the home folder lists
 // pages from every wiki folder, and the page index reads them all.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createWikiEngineHarness } from '../__support__/wiki-engine-harness';
 import { buildCoCitationGraph } from '../../core/co-citation';
 
@@ -98,6 +98,54 @@ describe('wiki folders through the engine', () => {
     engine.recordCoCitationWrite('topics/music/entities/delta.md', page('Delta', 'See [[entities/alpha]].'));
     engine.recordCoCitationWrite('topics/music/rehearsal notes.md', 'A user note.');
     expect([...engine.coCitationRun.paths]).toEqual(['topics/music/entities/delta']);
+  });
+
+  // Review of PR #2, round 5, findings 3 and 4: every change of the wiki
+  // folders is told (`onRootsChanged`), whoever applied the settings, and a
+  // folder event that changes them also drops the page caches.
+  it('tells onRootsChanged on a rows change from any caller, not on a description change', () => {
+    const h = createWikiEngineHarness({
+      files: baseFiles,
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    });
+    const engine = h.engine as unknown as {
+      settings: Record<string, unknown>;
+      onRootsChanged?: () => void;
+      updateSettings(s: unknown): boolean;
+    };
+    const told = vi.fn();
+    engine.onRootsChanged = told;
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music', description: 'Songs' }] });
+    expect(told).not.toHaveBeenCalled();
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: [] });
+    expect(told).toHaveBeenCalledTimes(1);
+    engine.updateSettings({ ...engine.settings });
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it('a folder event that changes the wiki folders drops the page caches and tells onRootsChanged', async () => {
+    const h = createWikiEngineHarness({
+      files: baseFiles,
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'glob', value: 'topics/*' }] },
+    });
+    const engine = h.engine as unknown as {
+      onRootsChanged?: () => void;
+      getWikiRootPaths(): string[];
+      invalidateWikiRoots(): void;
+    };
+    const told = vi.fn();
+    engine.onRootsChanged = told;
+    expect(engine.getWikiRootPaths()).toEqual(['wiki', 'topics/music']);
+    expect((await h.engine.getExistingWikiPages()).map(p => p.path)).not.toContain('topics/jazz/entities/delta.md');
+
+    engine.invalidateWikiRoots();
+    expect(told).not.toHaveBeenCalled();
+
+    h.files.set('topics/jazz/entities/delta.md', page('Delta', 'Delta summary.'));
+    engine.invalidateWikiRoots();
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(engine.getWikiRootPaths()).toEqual(['wiki', 'topics/jazz', 'topics/music']);
+    expect((await h.engine.getExistingWikiPages()).map(p => p.path)).toContain('topics/jazz/entities/delta.md');
   });
 
   // Review of PR #2, round 4, finding 1: the summary is written before its

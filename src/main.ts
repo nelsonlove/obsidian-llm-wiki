@@ -386,9 +386,13 @@ export class LLMWikiPlugin extends Plugin {
   /**
    * One wiki across several folders: the engine caches which folders are wiki
    * folders between runs. A folder made, removed or renamed can change that
-   * (a glob or regex row may now match it), so the cache is dropped.
+   * (a glob or regex row may now match it), so the engine computes them
+   * again. Whenever the wiki folders change (a folder event, or a settings
+   * change from any caller), the engine tells `onRootsChanged`, and the query
+   * graphs, which hold the old pages, are dropped.
    */
   registerWikiRootEvents(): void {
+    if (this.wikiEngine) this.wikiEngine.onRootsChanged = () => this.invalidateAllQueryGraphs();
     const onFolder = (file: TAbstractFile): void => {
       if (file instanceof TFolder) this.wikiEngine?.invalidateWikiRoots();
     };
@@ -407,13 +411,9 @@ export class LLMWikiPlugin extends Plugin {
     if (this.wikiEngine) {
       const wikiFolderChanged = this.wikiEngine.updateSettings(this.settings);
       console.debug('[saveSettings] wikiEngine provider updated to:', this.settings.provider);
-      if (wikiFolderChanged) {
-        this.invalidateAllQueryGraphs();
-        this.checkQueryHistoryForStaleFolders();
-      } else if (this.wikiEngine.rootsChanged) {
-        // The other wiki folders changed: the graphs hold other pages now.
-        this.invalidateAllQueryGraphs();
-      }
+      // A home-folder or rows change dropped the query graphs already,
+      // through the engine's `onRootsChanged` (registerWikiRootEvents).
+      if (wikiFolderChanged) this.checkQueryHistoryForStaleFolders();
     }
     if (this.autoMaintainManager) {
       this.autoMaintainManager.settings = this.settings;

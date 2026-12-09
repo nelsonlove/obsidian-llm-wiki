@@ -453,15 +453,41 @@ export class WikiEngine {
   getWikiRoots(): WikiRoot[] {
     const runRoots = this.filingRun?.roots;
     if (runRoots) return runRoots;
-    this.rootsCache ??= getWikiRoots(this.app, this.settings);
+    if (this.rootsCache === null) {
+      this.rootsCache = getWikiRoots(this.app, this.settings);
+      this.rootsKey = JSON.stringify(this.rootsCache.map(r => r.path));
+    }
     return this.rootsCache;
   }
 
   private rootsCache: WikiRoot[] | null = null;
+  /** The paths the page caches were last built against; null after the page
+   *  caches were dropped for a roots change and nothing has read them since. */
+  private rootsKey: string | null = null;
 
-  /** Drop the cached wiki folders: a vault folder was made, removed or renamed. */
+  /**
+   * Told whenever the wiki folders change: a settings change from any caller
+   * (`updateSettings`), or a folder event that changes them
+   * (`invalidateWikiRoots`). main.ts drops the query graphs on it.
+   */
+  onRootsChanged?: () => void;
+
+  /**
+   * A vault folder was made, removed or renamed: compute the wiki folders
+   * again. When they differ from the ones the caches were built against (a
+   * glob or regex row now matches another folder), the page caches are
+   * dropped and `onRootsChanged` is told.
+   */
   invalidateWikiRoots(): void {
-    this.rootsCache = null;
+    // A running ingest keeps its own folders (`filingRun.roots`); this is the
+    // cache between runs.
+    const before = this.rootsKey;
+    this.rootsCache = getWikiRoots(this.app, this.settings);
+    this.rootsKey = JSON.stringify(this.rootsCache.map(r => r.path));
+    if (before !== null && before !== this.rootsKey) {
+      this.invalidatePageCaches();
+      this.onRootsChanged?.();
+    }
   }
 
   /**
@@ -613,7 +639,11 @@ export class WikiEngine {
     this.lastRootsChanged = wikiFolderChanged || rowsChanged;
     if (this.lastRootsChanged || descriptionsChanged) this.rootsCache = null;
     if (this.lastRootsChanged) {
+      this.rootsKey = null;
       this.invalidatePageCaches();
+      // Any caller (the settings tab, Test connection): the query graphs
+      // hold other pages now.
+      this.onRootsChanged?.();
     }
     return wikiFolderChanged;
   }
@@ -621,9 +651,8 @@ export class WikiEngine {
   private lastRootsChanged = false;
 
   /**
-   * Whether the last `updateSettings` changed the wiki folders (home or rows),
-   * so the pages a query graph holds changed: `main.saveSettings()` drops the
-   * query graphs on it.
+   * Whether the last `updateSettings` changed the wiki folders (home or rows).
+   * The same change is told to `onRootsChanged`, which drops the query graphs.
    */
   get rootsChanged(): boolean {
     return this.lastRootsChanged;

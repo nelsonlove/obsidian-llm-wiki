@@ -26,11 +26,20 @@ function pluginWithEngine(rootsChanged: boolean, homeChanged = false) {
 }
 
 describe('saveSettings — wiki folder rows drop the query graphs', () => {
-  it('a rows change invalidates every query graph, without the home-folder history check', async () => {
+  // Review of PR #2, round 5, finding 3: the engine tells every roots
+  // change itself (`onRootsChanged`, wired in registerWikiRootEvents), so
+  // saveSettings no longer drops the graphs on its own: once, not twice.
+  it('a rows change leaves the graphs to the engine\'s callback, without the home-folder history check', async () => {
     const { plugin, invalidate, staleCheck } = pluginWithEngine(true);
     await plugin.saveSettings();
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
     expect(staleCheck).not.toHaveBeenCalled();
+  });
+
+  it('a home-folder change still checks the query history', async () => {
+    const { plugin, staleCheck } = pluginWithEngine(true, true);
+    await plugin.saveSettings();
+    expect(staleCheck).toHaveBeenCalledTimes(1);
   });
 
   it('no change keeps the graphs', async () => {
@@ -67,5 +76,24 @@ describe('registerWikiRootEvents', () => {
     expect(invalidateWikiRoots).toHaveBeenCalledTimes(2);
     handlers.get('delete')!(new TFile());
     expect(invalidateWikiRoots).toHaveBeenCalledTimes(2);
+  });
+
+  // Review of PR #2, round 5, findings 3 and 4: any roots change the engine
+  // tells (a settings change from any caller, a folder event that changes
+  // the folders) drops the query graphs.
+  it('wires the engine\'s roots-changed callback to the query graphs', () => {
+    const app = {
+      secretStorage: { getSecret: () => null, setSecret: () => undefined },
+      workspace: { getLeavesOfType: () => [] },
+      vault: { getAbstractFileByPath: () => null, on: () => ({}) },
+    };
+    const plugin = new LLMWikiPlugin(app as never, {} as never);
+    (plugin as unknown as { registerEvent: (r: unknown) => void }).registerEvent = () => undefined;
+    const invalidate = vi.spyOn(plugin, 'invalidateAllQueryGraphs').mockImplementation(() => undefined);
+    const engine: { invalidateWikiRoots: () => void; onRootsChanged?: () => void } = { invalidateWikiRoots: () => undefined };
+    (plugin as unknown as { wikiEngine: unknown }).wikiEngine = engine;
+    plugin.registerWikiRootEvents();
+    engine.onRootsChanged?.();
+    expect(invalidate).toHaveBeenCalledTimes(1);
   });
 });
