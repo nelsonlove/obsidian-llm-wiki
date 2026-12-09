@@ -251,13 +251,17 @@ export function getWikiRoots(app: WikiRootsApp, settings: WikiRootsSettings): Wi
     // exactly the home folder string it saw before the rows existed.
     return [{ path: settings.wikiFolder, home: true, description: settings.wikiHomeDescription ?? '' }];
   }
-  return computeWikiRoots(
+  const [home, ...others] = computeWikiRoots(
     settings.wikiFolder ?? '',
     settings.wikiHomeDescription ?? '',
     rows,
     listVaultFolders(app),
     app.vault.configDir,
   );
+  // The home folder as stored here too: the rows are checked against its
+  // normalized path, but a caller that compares a root with
+  // `settings.wikiFolder` must get the same answer with rows and without.
+  return [{ ...home, path: settings.wikiFolder ?? '' }, ...others];
 }
 
 /** The root paths, home first. */
@@ -326,22 +330,12 @@ export function plannedPagePath(
   return home;
 }
 
-/** `wikiContentFolders` of the current settings. */
-export function getWikiContentFolders(app: WikiRootsApp, settings: WikiRootsSettings): string[] {
-  return wikiContentFolders(getWikiRootPaths(app, settings));
-}
-
 /** The root a vault path is inside, or null. */
 export function rootOf(path: string, roots: readonly string[]): string | null {
   for (const r of roots) {
     if (r.length > 0 && path.startsWith(`${r}/`)) return r;
   }
   return null;
-}
-
-/** True when a vault path is inside one of the roots. */
-export function isInWiki(path: string, roots: readonly string[]): boolean {
-  return rootOf(path, roots) !== null;
 }
 
 /**
@@ -362,6 +356,26 @@ export function wikiRelPath(vaultPath: string, homeFolder: string): string {
 export function stripHomePrefix(vaultPath: string, homeFolder: string): string {
   const home = normalizeFolderPath(homeFolder);
   return home.length > 0 && vaultPath.startsWith(`${home}/`) ? vaultPath.slice(home.length + 1) : vaultPath;
+}
+
+/**
+ * A query answer's links, after the home folder was put in front of each one:
+ * the query prompt asks for that prefix on every link, but a page in another
+ * wiki folder is linked by its full vault path. `[[wiki/topics/music/entities/x]]`
+ * becomes `[[topics/music/entities/x]]`; only that folder's entities/ and
+ * concepts/ hold wiki pages. With one wiki folder nothing changes.
+ */
+export function unprefixOtherRootLinks(content: string, homeFolder: string, otherRoots: readonly string[]): string {
+  const home = normalizeFolderPath(homeFolder);
+  if (!content || home.length === 0) return content;
+  let out = content;
+  for (const root of otherRoots) {
+    if (root.length === 0) continue;
+    for (const sub of ['entities', 'concepts']) {
+      out = out.split(`[[${home}/${root}/${sub}/`).join(`[[${root}/${sub}/`);
+    }
+  }
+  return out;
 }
 
 /** The inverse of `wikiRelPath`: a link form back to a vault path. */

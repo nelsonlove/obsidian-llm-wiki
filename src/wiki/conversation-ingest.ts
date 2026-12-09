@@ -342,7 +342,7 @@ CRITICAL RULES:
     }
 
     this.ctx.onProgress?.(getText(this.ctx.settings.language, 'convGeneratingIndex'));
-    await this.repointThenIndex(parsed);
+    await this.repointThenIndex(parsed, roots.length > 1);
     // The merge triage fires `onContradiction` here too, but nothing collects
     // it for a conversation run yet — the entry and the report say zero.
     await this.orch.updateLog('conversation', parsed, []);
@@ -372,10 +372,13 @@ CRITICAL RULES:
   /**
    * The summary was written before its pages were filed: re-point its links
    * (and the pages' own) to where the pages landed, then build the index, as
-   * a file ingest does in the same order.
+   * a file ingest does in the same order. With the home folder alone every
+   * page is where the summary links it, and the link pass is not run.
    */
-  private async repointThenIndex(parsed: SourceAnalysis): Promise<void> {
-    await this.orch.repointLinksAfterRun?.([...parsed.created_pages, ...(parsed.updated_pages ?? [])]);
+  private async repointThenIndex(parsed: SourceAnalysis, severalFolders: boolean): Promise<void> {
+    if (severalFolders) {
+      await this.orch.repointLinksAfterRun?.([...parsed.created_pages, ...(parsed.updated_pages ?? [])]);
+    }
     await this.orch.generateIndex();
   }
 

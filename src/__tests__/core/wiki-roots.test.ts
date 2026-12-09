@@ -6,7 +6,7 @@ import {
   getWikiRoots,
   getWikiRootPaths,
   rootOf,
-  isInWiki,
+  unprefixOtherRootLinks,
   resolveWikiRelPath,
   wikiRelPath,
   claimingRow,
@@ -191,19 +191,51 @@ describe('getWikiRoots', () => {
     const app = { vault: { getMarkdownFiles: () => [{ path: 'topics/a/entities/x.md' }, { path: 'top.md' }] } };
     expect(getWikiRootPaths(app, { wikiFolder: 'wiki', wikiFolderRows: [row('glob', 'topics/*')] })).toEqual(['wiki', 'topics/a']);
   });
+
+  // Review of PR #2, round 6: the home folder is the stored setting value
+  // with rows and without, so a caller that compares a root with
+  // `settings.wikiFolder` gets the same answer either way.
+  it('keeps the home folder as stored, with rows and without', () => {
+    const app = { vault: { getAllFolders: () => [{ path: 'topics' }] } };
+    expect(getWikiRootPaths(app, { wikiFolder: 'wiki/', wikiFolderRows: [] })).toEqual(['wiki/']);
+    const roots = getWikiRoots(app, { wikiFolder: 'wiki/', wikiHomeDescription: 'Main', wikiFolderRows: [row('folder', 'topics'), row('folder', 'wiki/sub')] });
+    expect(roots).toEqual([
+      { path: 'wiki/', home: true, description: 'Main' },
+      expect.objectContaining({ path: 'topics', home: false }),
+    ]);
+  });
 });
 
-describe('rootOf / isInWiki', () => {
+// The query prompt tells the model to put the home folder in front of every
+// link. A page in another wiki folder is shown by its full vault path, and a
+// model that follows the rule writes the home folder in front of that path.
+describe('unprefixOtherRootLinks', () => {
+  it('drops a home prefix put in front of another wiki folder\'s page', () => {
+    const answer = 'See [[wiki/topics/music/entities/beta|Beta]] and [[wiki/entities/alpha|Alpha]], also [[wiki/topics/music/concepts/gamma]].';
+    expect(unprefixOtherRootLinks(answer, 'wiki', ['topics/music']))
+      .toBe('See [[topics/music/entities/beta|Beta]] and [[wiki/entities/alpha|Alpha]], also [[topics/music/concepts/gamma]].');
+  });
+
+  it('leaves a link alone with one wiki folder, and a folder that only shares a name prefix', () => {
+    const answer = '[[wiki/topics/music/entities/beta]] [[wiki/topics/musical/entities/x]]';
+    expect(unprefixOtherRootLinks(answer, 'wiki', [])).toBe(answer);
+    expect(unprefixOtherRootLinks(answer, 'wiki', ['topics/music']))
+      .toBe('[[topics/music/entities/beta]] [[wiki/topics/musical/entities/x]]');
+  });
+
+  it('takes a folder name with regex characters as it is', () => {
+    expect(unprefixOtherRootLinks('[[wiki/a.b (c)/entities/x]] [[wiki/aXb (c)/entities/x]]', 'wiki', ['a.b (c)']))
+      .toBe('[[a.b (c)/entities/x]] [[wiki/aXb (c)/entities/x]]');
+  });
+});
+
+describe('rootOf', () => {
   const roots = ['wiki', 'topics/music'];
   it('names the root a path is inside', () => {
     expect(rootOf('wiki/entities/a.md', roots)).toBe('wiki');
     expect(rootOf('topics/music/concepts/b.md', roots)).toBe('topics/music');
     expect(rootOf('topics/musical/b.md', roots)).toBeNull();
     expect(rootOf('other/x.md', roots)).toBeNull();
-  });
-  it('isInWiki follows rootOf', () => {
-    expect(isInWiki('topics/music/x.md', roots)).toBe(true);
-    expect(isInWiki('topics/x.md', roots)).toBe(false);
   });
 });
 

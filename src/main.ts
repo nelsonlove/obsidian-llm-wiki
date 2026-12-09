@@ -390,15 +390,24 @@ export class LLMWikiPlugin extends Plugin {
    * again. Whenever the wiki folders change (a folder event, or a settings
    * change from any caller), the engine tells `onRootsChanged`, and the query
    * graphs, which hold the old pages, are dropped.
+   *
+   * The handlers are registered when the layout is ready, as the watcher's
+   * are (`schema/auto-maintain.ts`): while the vault loads it fires `create`
+   * for every folder, and each one would compute the wiki folders again over
+   * the whole folder list. Folders a cache built during that load did not
+   * see are picked up by the one computation made when the layout is ready.
    */
   registerWikiRootEvents(): void {
     if (this.wikiEngine) this.wikiEngine.onRootsChanged = () => this.invalidateAllQueryGraphs();
     const onFolder = (file: TAbstractFile): void => {
       if (file instanceof TFolder) this.wikiEngine?.invalidateWikiRoots();
     };
-    this.registerEvent(this.app.vault.on('create', onFolder));
-    this.registerEvent(this.app.vault.on('delete', onFolder));
-    this.registerEvent(this.app.vault.on('rename', onFolder));
+    this.app.workspace.onLayoutReady(() => {
+      this.wikiEngine?.invalidateWikiRoots();
+      this.registerEvent(this.app.vault.on('create', onFolder));
+      this.registerEvent(this.app.vault.on('delete', onFolder));
+      this.registerEvent(this.app.vault.on('rename', onFolder));
+    });
   }
 
   async saveSettings() {

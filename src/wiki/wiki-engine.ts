@@ -636,9 +636,9 @@ export class WikiEngine {
     const descriptionsChanged = rowDescriptions(settings) !== rowDescriptions(this.settings);
     this.settings = settings;
     this.ctx.settings = settings;
-    this.lastRootsChanged = wikiFolderChanged || rowsChanged;
-    if (this.lastRootsChanged || descriptionsChanged) this.rootsCache = null;
-    if (this.lastRootsChanged) {
+    const rootsChanged = wikiFolderChanged || rowsChanged;
+    if (rootsChanged || descriptionsChanged) this.rootsCache = null;
+    if (rootsChanged) {
       this.rootsKey = null;
       this.invalidatePageCaches();
       // Any caller (the settings tab, Test connection): the query graphs
@@ -646,16 +646,6 @@ export class WikiEngine {
       this.onRootsChanged?.();
     }
     return wikiFolderChanged;
-  }
-
-  private lastRootsChanged = false;
-
-  /**
-   * Whether the last `updateSettings` changed the wiki folders (home or rows).
-   * The same change is told to `onRootsChanged`, which drops the query graphs.
-   */
-  get rootsChanged(): boolean {
-    return this.lastRootsChanged;
   }
 
   /**

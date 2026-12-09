@@ -241,7 +241,7 @@ export async function normalizeSourcesInFolder(
   app: { vault: VaultLike },
   wikiFolder: string,
   preserveCase: boolean,
-  /** The other wiki content folders (`getWikiContentFolders` minus home).
+  /** The other wiki content folders (`wikiContentFolders` minus home).
    *  Their `sources:` links still point at the home folder's sources/. */
   extraFolders: readonly string[] = [],
 ): Promise<{ filesCleaned: number; entriesCleaned: number }> {

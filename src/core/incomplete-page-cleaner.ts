@@ -39,7 +39,7 @@ export interface IncompleteScanResult {
 export async function findIncompletePages(
   app: App,
   wikiFolder: string,
-  /** The other wiki content folders (`getWikiContentFolders` minus home). */
+  /** The other wiki content folders (`wikiContentFolders` minus home). */
   extraFolders: readonly string[] = [],
 ): Promise<TFile[]> {
   const prefixes = [wikiFolder, ...extraFolders].map(f => `${f}/`);

@@ -6,8 +6,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ConversationIngestor } from '../../wiki/conversation-ingest';
 
-describe('conversation ingest re-points its summary after filing', () => {
-  it('passes the summary and every page it wrote to the end-of-run pass', async () => {
+async function runConversation(wikiFolderRows: unknown[]) {
     const createMessage = vi.fn(async (params: { task?: string }) => {
       if (params.task === 'conversation-extract') {
         return JSON.stringify({
@@ -25,6 +24,7 @@ describe('conversation ingest re-points its summary after filing', () => {
       settings: {
         provider: 'mock', language: 'en', wikiLanguage: 'English', wikiFolder: 'wiki',
         slugCase: 'lower', disableThinking: false, model: 'mock-model',
+        wikiFolderRows,
       },
       getClient: () => ({ createMessage }),
       tryReadFile: async () => null,
@@ -49,11 +49,28 @@ describe('conversation ingest re-points its summary after filing', () => {
 
     const report = await new ConversationIngestor(ctx, pageFactory, orch)
       .ingestConversation({ messages: [{ role: 'user', content: 'How do I tune a snare?', timestamp: 0 }] });
+    return { report, written, repointLinksAfterRun, order };
+}
+
+describe('conversation ingest re-points its summary after filing', () => {
+  it('passes the summary and every page it wrote to the end-of-run pass', async () => {
+    const { report, written, repointLinksAfterRun, order } = await runConversation([{ id: 'r1', type: 'folder', value: 'topics/music' }]);
 
     expect(report.success).toBe(true);
     expect(written.has('wiki/sources/drum-tuning.md')).toBe(true);
     expect(repointLinksAfterRun).toHaveBeenCalledTimes(1);
     expect(repointLinksAfterRun.mock.calls[0][0]).toEqual(['wiki/sources/drum-tuning.md', 'topics/music/entities/delta.md']);
     expect(order).toEqual(['repoint', 'index']);
+  });
+
+  // Review of PR #2, round 6: with the home folder alone no page is filed
+  // elsewhere, so a conversation ingest runs as it did before the wiki
+  // folders existed: no link pass.
+  it('with one wiki folder the link pass does not run', async () => {
+    const { report, repointLinksAfterRun, order } = await runConversation([]);
+
+    expect(report.success).toBe(true);
+    expect(repointLinksAfterRun).not.toHaveBeenCalled();
+    expect(order).toEqual(['index']);
   });
 });

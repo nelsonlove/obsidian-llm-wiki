@@ -62,7 +62,7 @@ import {
 import { appendCustomQueryInstructions, logCustomInstructionsInjectionContext } from './custom-instructions';
 import { renderCustomInstructionsPanel, type CustomInstructionsPanelHandle } from './renderers/custom-instructions-panel';
 import type { RetrievalLabelData } from './types';
-import { getWikiRootPaths } from '../../core/wiki-roots';
+import { getWikiRootPaths, heldWikiRootPaths } from '../../core/wiki-roots';
 
 export const VIEW_TYPE_QUERY = 'llm-wiki-query-view';
 
@@ -891,6 +891,8 @@ export class QueryView extends ItemView {
       this.plugin.settings.language,
       this.plugin.settings.wikiFolder,
       container,
+      // Asked per render: the engine's cached wiki folders, not a new scan.
+      heldWikiRootPaths({ app: this.app, settings: this.plugin.settings, wikiEngine: this.plugin.wikiEngine }).slice(1),
     );
 
     // If reasoning is present, render the collapsible panel first so it

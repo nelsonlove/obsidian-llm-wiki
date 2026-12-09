@@ -323,7 +323,7 @@ export function collectCitedRawNoteTargets(
   pageMap: Map<string, ScannerPage>,
   wikiFolder: string,
   mentionsLabel: string = 'Mentions in Source',
-  /** The other wiki content folders (`getWikiContentFolders` minus home). */
+  /** The other wiki content folders (`wikiContentFolders` minus home). */
   otherContentFolders: readonly string[] = [],
 ): string[] {
   const targets = new Set<string>();
@@ -351,7 +351,7 @@ export function scanQuoteGrounding(
   sourceMap: Map<string, ScannerPage>,
   wikiFolder: string,
   mentionsLabel: string = 'Mentions in Source',
-  /** The other wiki content folders (`getWikiContentFolders` minus home). */
+  /** The other wiki content folders (`wikiContentFolders` minus home). */
   otherContentFolders: readonly string[] = [],
 ): QuoteGroundingIssue[] {
   const issues: QuoteGroundingIssue[] = [];
