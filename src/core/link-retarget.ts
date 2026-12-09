@@ -120,7 +120,7 @@ function addressableForms(filePath: string): string[] {
  * back to the shortest form that does, and finally to the full path, which
  * always resolves.
  */
-function chooseLinkpath(
+export function chooseLinkpath(
   metadataCache: RetargetMetadataCache,
   linkingFilePath: string,
   originalLinkpath: string,
@@ -250,6 +250,163 @@ export function tableVariant(ref: RetargetReference, spec: RebuildSpec, replacem
   if (spec.inTable) return undefined;
   const inTable = rebuildReference(ref, { ...spec, inTable: true });
   return inTable !== null && inTable !== replacement ? inTable : undefined;
+}
+
+/** A `sources:` entry in one note's frontmatter to write again with a new destination. */
+export interface SourcesEdit {
+  file: RetargetFile;
+  /** The entry's link as written, e.g. `[[sources/Beta]]`. */
+  original: string;
+  replacement: string;
+}
+
+const isSourcesKey = (key: string): boolean => key === 'sources' || key.startsWith('sources.');
+
+/**
+ * Plan the rewrite of `sources:` entries that resolve to `fromPath` so they
+ * name `toPath`, in every file but `fromPath` and `skipPaths`. For a merge of
+ * one source page into another: a `sources:` entry holds a page link, so it
+ * gets the target page, with no section. The link shape is kept as body links
+ * keep it. An entry whose written form does not start with its linkpath is
+ * not guessed at: it is counted in `unhandled`.
+ */
+export function planSourcesRetarget(
+  deps: RetargetDeps,
+  fromPath: string,
+  toPath: string,
+  skipPaths?: ReadonlySet<string>
+): { edits: SourcesEdit[]; unhandled: number; unhandledFiles: string[] } {
+  const edits: SourcesEdit[] = [];
+  let unhandled = 0;
+  const unhandledFiles = new Set<string>();
+  for (const file of deps.vault.getMarkdownFiles()) {
+    if (file.path === fromPath || skipPaths?.has(file.path)) continue;
+    for (const link of deps.metadataCache.getFileCache(file)?.frontmatterLinks ?? []) {
+      if (!isSourcesKey(link.key)) continue;
+      const hashIndex = link.link.indexOf('#');
+      const linkpath = hashIndex >= 0 ? link.link.slice(0, hashIndex) : link.link;
+      if (!linkpath || deps.metadataCache.getFirstLinkpathDest(linkpath, file.path)?.path !== fromPath) continue;
+      if (!link.original.startsWith(`[[${linkpath}`)) {
+        unhandled++;
+        unhandledFiles.add(file.path);
+        continue;
+      }
+      const newLinkpath = chooseLinkpath(deps.metadataCache, file.path, linkpath, toPath);
+      edits.push({ file, original: link.original, replacement: `[[${newLinkpath}${link.original.slice(2 + linkpath.length)}` });
+    }
+  }
+  return { edits, unhandled, unhandledFiles: [...unhandledFiles].sort() };
+}
+
+/**
+ * Replace the planned entries inside the `sources:` property of one note's
+ * frontmatter, and nowhere else. The cache gives frontmatter links no offsets,
+ * so the text is the check: each planned original must occur in that property
+ * exactly as many times as it was planned, or nothing in the file changes and
+ * every edit counts as stale. Line endings are left as they are.
+ */
+export function applySourcesEditsToText(
+  text: string,
+  edits: readonly SourcesEdit[]
+): { text: string; applied: number; stale: number } {
+  const region = sourcesRegion(text);
+  if (!region) return { text, applied: 0, stale: edits.length };
+  const wanted = new Map<string, { replacement: string; count: number }>();
+  for (const e of edits) {
+    const entry = wanted.get(e.original);
+    if (entry && entry.replacement !== e.replacement) return { text, applied: 0, stale: edits.length };
+    wanted.set(e.original, { replacement: e.replacement, count: (entry?.count ?? 0) + 1 });
+  }
+  let part = text.slice(region.start, region.end);
+  for (const [original, { count }] of wanted) {
+    if (part.split(original).length - 1 !== count) return { text, applied: 0, stale: edits.length };
+  }
+  for (const [original, { replacement }] of wanted) part = part.split(original).join(replacement);
+  return { text: text.slice(0, region.start) + part + text.slice(region.end), applied: edits.length, stale: 0 };
+}
+
+/** The offsets of the top-level `sources:` property, with its list lines, inside the leading frontmatter. */
+function sourcesRegion(text: string): { start: number; end: number } | null {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!fm) return null;
+  const bodyStart = fm[0].indexOf('\n') + 1;
+  const bodyEnd = bodyStart + fm[1].length;
+  let offset = bodyStart;
+  let start = -1;
+  let end = -1;
+  for (const line of fm[1].split('\n')) {
+    const lineEnd = offset + line.length;
+    const topLevel = !/^[ \t]/.test(line) && !/^-/.test(line) && line.trim() !== '';
+    if (start < 0) {
+      if (topLevel && /^sources\s*:/.test(line)) { start = offset; end = lineEnd; }
+    } else if (topLevel) {
+      break;
+    } else if (line.trim() !== '') {
+      end = lineEnd;
+    }
+    offset = lineEnd + 1;
+  }
+  return start < 0 ? null : { start, end: Math.min(end, bodyEnd) };
+}
+
+/** Apply `sources:` edits, one `vault.process` per file. */
+export async function applySourcesEdits(
+  deps: RetargetDeps,
+  edits: readonly SourcesEdit[]
+): Promise<RetargetResult> {
+  const byFile = new Map<string, { file: RetargetFile; edits: SourcesEdit[] }>();
+  for (const e of edits) {
+    const entry = byFile.get(e.file.path);
+    if (entry) entry.edits.push(e);
+    else byFile.set(e.file.path, { file: e.file, edits: [e] });
+  }
+  let filesChanged = 0;
+  let linksRewritten = 0;
+  let stale = 0;
+  let done = 0;
+  for (const entry of byFile.values()) {
+    let result = { applied: 0, stale: 0 };
+    try {
+      await deps.vault.process(entry.file, data => {
+        const out = applySourcesEditsToText(data, entry.edits);
+        result = out;
+        return out.text;
+      });
+    } catch (error) {
+      return {
+        filesChanged, linksRewritten, stale,
+        error: error instanceof Error ? error.message : String(error),
+        notReached: edits.length - done,
+      };
+    }
+    done += entry.edits.length;
+    stale += result.stale;
+    if (result.applied > 0) { filesChanged++; linksRewritten += result.applied; }
+  }
+  return { filesChanged, linksRewritten, stale };
+}
+
+/**
+ * Every link and embed written in one file's body, with its linkpath and
+ * subpath split, in document order. Null when the file has no cache entry.
+ */
+export function referencesInFile(deps: RetargetDeps, filePath: string): InFileReference[] | null {
+  const file = deps.vault.getMarkdownFiles().find(f => f.path === filePath);
+  const cache = file ? deps.metadataCache.getFileCache(file) : null;
+  if (!cache) return null;
+  const inTable = tableTest(cache);
+  return [...(cache.links ?? []), ...(cache.embeds ?? [])]
+    .sort((a, b) => a.position.start.offset - b.position.start.offset)
+    .map(ref => {
+      const hashIndex = ref.link.indexOf('#');
+      return {
+        ref,
+        linkpath: hashIndex >= 0 ? ref.link.slice(0, hashIndex) : ref.link,
+        subpath: hashIndex >= 0 ? ref.link.slice(hashIndex) : '',
+        inTable: inTable(ref),
+        editTo: (replacement: string, tableReplacement?: string) => editFor(ref, replacement, tableReplacement),
+      };
+    });
 }
 
 /**

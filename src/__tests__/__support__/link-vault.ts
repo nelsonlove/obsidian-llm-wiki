@@ -187,6 +187,18 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
   const resolve = (linkpath: string, sourcePath: string): { path: string } | null => {
     const wanted = linkpath.replace(/\.md$/, '');
     const sourceFolder = sourcePath.slice(0, sourcePath.lastIndexOf('/') + 1);
+    // A relative linkpath (`./a.png`, `../concepts/Foo`) resolves from the
+    // linking file's folder only, as Obsidian resolves it.
+    if (/^\.\.?\//.test(linkpath)) {
+      const parts: string[] = [];
+      for (const seg of `${sourceFolder}${wanted}`.split('/')) {
+        if (seg === '..') parts.pop();
+        else if (seg !== '.' && seg !== '') parts.push(seg);
+      }
+      const joined = parts.join('/');
+      const hit = [...files.keys()].find(p => p === joined || p === `${joined}.md`);
+      return hit ? { path: hit } : null;
+    }
     const matches = [...files.keys()].filter(path => {
       const withoutExt = path.replace(/\.md$/, '');
       if (withoutExt === wanted) return true;
