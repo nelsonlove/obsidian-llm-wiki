@@ -257,6 +257,7 @@ export interface SourcesEdit {
   file: RetargetFile;
   /** The entry's link as written, e.g. `[[sources/Beta]]`. */
   original: string;
+  /** The new link; the empty string removes the entry, because the note already lists the target. */
   replacement: string;
 }
 
@@ -279,20 +280,35 @@ export function planSourcesRetarget(
   const edits: SourcesEdit[] = [];
   let unhandled = 0;
   const unhandledFiles = new Set<string>();
+  const linkpathOf = (link: string): string => link.split('#')[0];
   for (const file of deps.vault.getMarkdownFiles()) {
     if (file.path === fromPath || skipPaths?.has(file.path)) continue;
-    for (const link of deps.metadataCache.getFileCache(file)?.frontmatterLinks ?? []) {
-      if (!isSourcesKey(link.key)) continue;
-      const hashIndex = link.link.indexOf('#');
-      const linkpath = hashIndex >= 0 ? link.link.slice(0, hashIndex) : link.link;
-      if (!linkpath || deps.metadataCache.getFirstLinkpathDest(linkpath, file.path)?.path !== fromPath) continue;
+    const entries = (deps.metadataCache.getFileCache(file)?.frontmatterLinks ?? []).filter(l => isSourcesKey(l.key));
+    const destOf = (link: string): string | undefined => {
+      const linkpath = linkpathOf(link);
+      return linkpath ? deps.metadataCache.getFirstLinkpathDest(linkpath, file.path)?.path : undefined;
+    };
+    // A note that already lists the target loses the entry for the source
+    // instead of listing the target twice.
+    let listsTarget = entries.some(l => destOf(l.link) === toPath);
+    for (const link of entries) {
+      if (destOf(link.link) !== fromPath) continue;
+      const linkpath = linkpathOf(link.link);
       if (!link.original.startsWith(`[[${linkpath}`)) {
         unhandled++;
         unhandledFiles.add(file.path);
         continue;
       }
+      if (listsTarget) {
+        edits.push({ file, original: link.original, replacement: '' });
+        continue;
+      }
+      // A source page is cited as a whole: the entry names the target page,
+      // with no `#subpath`, and keeps its display text.
       const newLinkpath = chooseLinkpath(deps.metadataCache, file.path, linkpath, toPath);
-      edits.push({ file, original: link.original, replacement: `[[${newLinkpath}${link.original.slice(2 + linkpath.length)}` });
+      const rest = link.original.slice(2 + linkpath.length).replace(/^#[^|\]]*/, '');
+      edits.push({ file, original: link.original, replacement: `[[${newLinkpath}${rest}` });
+      listsTarget = true;
     }
   }
   return { edits, unhandled, unhandledFiles: [...unhandledFiles].sort() };
@@ -321,8 +337,38 @@ export function applySourcesEditsToText(
   for (const [original, { count }] of wanted) {
     if (part.split(original).length - 1 !== count) return { text, applied: 0, stale: edits.length };
   }
-  for (const [original, { replacement }] of wanted) part = part.split(original).join(replacement);
+  for (const [original, { replacement, count }] of wanted) {
+    if (replacement !== '') {
+      part = part.split(original).join(replacement);
+      continue;
+    }
+    for (let i = 0; i < count; i++) {
+      const next = removeSourcesEntry(part, original);
+      if (next === null) return { text, applied: 0, stale: edits.length };
+      part = next;
+    }
+  }
   return { text: text.slice(0, region.start) + part + text.slice(region.end), applied: edits.length, stale: 0 };
+}
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Remove one entry from the text of a `sources:` property: a block list item
+ * (`  - "[[Beta]]"`, with the line break before it) or a flow list element
+ * (`"[[Beta]]", `). Null when the entry is in neither form.
+ */
+function removeSourcesEntry(part: string, original: string): string | null {
+  const quoted = `(["']?)${escapeRegExp(original)}\\1`;
+  const forms = [
+    new RegExp(`\\r?\\n[ \\t]*-[ \\t]*${quoted}[ \\t]*(?=\\r?\\n|$)`),
+    new RegExp(`${quoted}[ \\t]*,[ \\t]*`),
+    new RegExp(`[ \\t]*,[ \\t]*${quoted}`),
+  ];
+  for (const form of forms) {
+    if (form.test(part)) return part.replace(form, '');
+  }
+  return null;
 }
 
 /** The offsets of the top-level `sources:` property, with its list lines, inside the leading frontmatter. */
@@ -440,6 +486,52 @@ export function countFrontmatterLinksTo(
   return { count, files: [...files].sort() };
 }
 
+/** Fenced code blocks and inline code spans, blanked so their links are not read. */
+function withoutCode(text: string): string {
+  return text
+    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, '')
+    .replace(/`[^`\n]*`/g, '');
+}
+
+/** The linkpath of a markdown link destination: no `<>`, no title, no `#subpath`, decoded. */
+function markdownLinkpath(dest: string): string | null {
+  const trimmed = dest.trim();
+  const angled = /^<([^>]*)>?/.exec(trimmed);
+  const url = angled ? angled[1] : trimmed.split(/\s+/)[0];
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return null;
+  const path = url.split('#')[0];
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * Count the links in `text`, read as the content of `fromPath`, that resolve
+ * to `destPath`: wikilinks and embeds, markdown links, in the body and in
+ * frontmatter. Code is skipped. This reads the text itself, not the cache, so
+ * it also sees a link written after the last time Obsidian indexed the file.
+ */
+export function countTextLinksTo(
+  metadataCache: RetargetMetadataCache,
+  text: string,
+  fromPath: string,
+  destPath: string
+): number {
+  const plain = withoutCode(text);
+  const resolves = (linkpath: string | null): boolean =>
+    !!linkpath && metadataCache.getFirstLinkpathDest(linkpath, fromPath)?.path === destPath;
+  let count = 0;
+  for (const m of plain.matchAll(/!?\[\[([^\]\n]+?)\]\]/g)) {
+    if (resolves(m[1].split(/\\?\|/)[0].split('#')[0].trim())) count++;
+  }
+  for (const m of plain.matchAll(/!?\[[^\]\n]*\]\(([^)\n]*)\)/g)) {
+    if (resolves(markdownLinkpath(m[1]))) count++;
+  }
+  return count;
+}
+
 export interface HeadingRetargetPlan {
   edits: FileEdit[];
   /** References that resolve to the source but whose written form could not be parsed. */
@@ -466,9 +558,15 @@ const WIKI_LINK_RE = /^(!?)\[\[([\s\S]*)\]\]$/;
 /** A markdown link's destination: the URL (bare or `<…>`) and an optional quoted or parenthesised title. */
 const MD_DEST_RE = /^(<[^>]*>|[^\s<>]+)(\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?$/;
 
-/** Encode a markdown link URL part as Obsidian writes it: spaces and parentheses escaped. */
+const MD_URL_ESCAPES: Record<string, string> = { ' ': '%20', '(': '%28', ')': '%29', '<': '%3C', '>': '%3E' };
+
+/**
+ * Encode a markdown link URL part as Obsidian writes it: only the characters
+ * that would end or break the destination are escaped. Other characters,
+ * non-ASCII ones included, are written as they are.
+ */
 function encodeMarkdownUrl(raw: string): string {
-  return encodeURI(raw).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  return raw.replace(/[ ()<>]/g, c => MD_URL_ESCAPES[c]);
 }
 
 /**
@@ -617,9 +715,28 @@ export function applyEditsToText(
   return { text: next, applied, stale };
 }
 
+const QUOTE_PREFIX_RE = /^(?:[ \t]*>)+/;
+/** A table's delimiter row, with or without outer pipes: `|---|:-:|` or `--- | ---`. */
+const DELIMITER_ROW_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*\|/;
+
 function isTableRowAt(text: string, offset: number): boolean {
   const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
-  return /^(?:[ \t]*>)*[ \t]*\|/.test(text.slice(lineStart, offset));
+  if (/^(?:[ \t]*>)*[ \t]*\|/.test(text.slice(lineStart, offset))) return true;
+  // In a quote or callout a table may be written without outer pipes. The
+  // line is a row then when it has a pipe and its quote block has a
+  // delimiter row.
+  const lineEnd = text.indexOf('\n', offset);
+  const line = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
+  if (!QUOTE_PREFIX_RE.test(line) || !line.includes('|')) return false;
+  const lines = text.split('\n');
+  const at = text.slice(0, lineStart).split('\n').length - 1;
+  const inBlock = (i: number): boolean => i >= 0 && i < lines.length && QUOTE_PREFIX_RE.test(lines[i]);
+  let first = at;
+  while (inBlock(first - 1)) first--;
+  for (let i = first; inBlock(i); i++) {
+    if (DELIMITER_ROW_RE.test(lines[i].replace(QUOTE_PREFIX_RE, ''))) return true;
+  }
+  return false;
 }
 
 /** A reference somewhere in the vault that resolves to one of the pages asked about. */

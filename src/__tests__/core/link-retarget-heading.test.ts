@@ -5,6 +5,7 @@ import {
   referencesInFileTo,
   applyEditsToText,
   countFrontmatterLinksTo,
+  countTextLinksTo,
 } from '../../core/link-retarget';
 import { createFakeLinkVault } from '../__support__/link-vault';
 
@@ -228,5 +229,44 @@ describe('countFrontmatterLinksTo (finding 3)', () => {
       'Notes/Delta.md': '---\nup: "[[Other]]"\n---\n',
     });
     expect(countFrontmatterLinksTo(fake, FROM)).toEqual({ count: 2, files: ['Notes/Gamma.md', TO] });
+  });
+});
+
+describe('planHeadingRetarget — review round 4', () => {
+  it('writes a markdown link destination with only spaces, parentheses and angle brackets escaped (finding 3)', async () => {
+    const from = 'wiki/entities/贝塔.md';
+    const to = 'wiki/entities/阿尔法 (页).md';
+    const fake = createFakeLinkVault({
+      [from]: '# 贝塔\n',
+      [to]: '# 阿尔法\n',
+      'Notes/Gamma.md': 'See [b](贝塔.md).\n',
+    });
+    await applyRetargetEdits(fake, plannedEdits(fake, from, to, opts({ section: '贝塔 二', sourceTitle: '贝塔', skipPaths: new Set([to]) })));
+    expect(fake.read('Notes/Gamma.md')).toBe('See [b](阿尔法%20%28页%29.md#贝塔%20二).\n');
+  });
+
+  it('escapes the alias pipe in a callout table written without outer pipes (finding 7)', async () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n',
+      [TO]: '# Alpha\n',
+      'Notes/Gamma.md': '> [!note]\n> a | b\n> --- | ---\n> x | [[Beta]]\n\n> A quote | with [[Beta]] and no table.\n',
+    });
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO, opts()));
+    expect(fake.read('Notes/Gamma.md')).toBe(
+      '> [!note]\n> a | b\n> --- | ---\n> x | [[Alpha#Beta\\|Beta]]\n\n> A quote | with [[Alpha#Beta|Beta]] and no table.\n'
+    );
+  });
+});
+
+describe('countTextLinksTo (round 4, finding 2)', () => {
+  it('counts wikilinks, embeds and markdown links in text that resolve to the page, not code or other pages', () => {
+    const fake = createFakeLinkVault({ [FROM]: '# Beta\n', [TO]: '# Alpha\n', 'Notes/Other.md': '' });
+    const text = [
+      '---', 'up: "[[Beta]]"', '---',
+      'One [[Beta]], two ![[entities/Beta#Part|x]], three [b](Beta.md "t"), four [b](<wiki/entities/Beta.md>).',
+      'Not [[#Beta]], not [[Alpha#Beta|Beta]], not [o](Other.md), not [w](https://example.com/Beta), not `[[Beta]]`.',
+      '```', '[[Beta]]', '```', '',
+    ].join('\n');
+    expect(countTextLinksTo(fake.metadataCache, text, TO, FROM)).toBe(5);
   });
 });

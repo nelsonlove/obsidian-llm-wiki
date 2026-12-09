@@ -37,7 +37,10 @@ export interface FakeFrontmatterLink {
 
 export interface FakeLinkVault {
   vault: {
+    /** The `.md` files, as Obsidian's `getMarkdownFiles` lists them (no canvases). */
     getMarkdownFiles(): Array<{ path: string }>;
+    /** Every file, canvases and attachments included. */
+    getFiles(): Array<{ path: string }>;
     process(file: { path: string }, fn: (data: string) => string): Promise<string>;
   };
   metadataCache: {
@@ -58,6 +61,14 @@ export interface FakeLinkVault {
    * check could not be written for #825.
    */
   remove(path: string): void;
+  /**
+   * Make the cache of `path` lag its file: from now on the cache reports
+   * `cachedContent`, whatever the file holds, until `indexAll` runs.
+   */
+  staleCache(path: string, cachedContent: string): void;
+  indexAll(): void;
+  /** False while `staleCache` holds the file: what an mtime check on the real cache tells. */
+  isIndexed(file: { path: string }): boolean;
   /** Paths whose content was handed to `vault.process`, in call order. */
   processed: string[];
 }
@@ -217,9 +228,12 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
     return { path: matches[0] };
   };
 
+  const cachedText = new Map<string, string>();
+
   return {
     vault: {
-      getMarkdownFiles: () => [...files.keys()].map(path => ({ path })),
+      getMarkdownFiles: () => [...files.keys()].filter(path => /\.md$/i.test(path)).map(path => ({ path })),
+      getFiles: () => [...files.keys()].map(path => ({ path })),
       process: async (file, fn) => {
         processed.push(file.path);
         const next = fn(files.get(file.path) ?? '');
@@ -229,7 +243,8 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
     },
     metadataCache: {
       getFileCache: file => {
-        const content = files.get(file.path);
+        if (!files.has(file.path)) return null;
+        const content = cachedText.get(file.path) ?? files.get(file.path);
         if (content === undefined) return null;
         return { ...scanReferences(content), sections: scanTables(content), frontmatterLinks: scanFrontmatterLinks(content) };
       },
@@ -238,6 +253,9 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
     read: path => files.get(path) ?? '',
     write: (path, content) => { files.set(path, content); },
     remove: path => { files.delete(path); },
+    staleCache: (path, cachedContent) => { cachedText.set(path, cachedContent); },
+    indexAll: () => { cachedText.clear(); },
+    isIndexed: file => !cachedText.has(file.path),
     processed,
   };
 }
