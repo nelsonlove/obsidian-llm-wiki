@@ -336,17 +336,26 @@ describe('PR #384 / #383 — normalizeSourcesInFolder (production function)', ()
   it('processes polluted pages in the extra wiki content folders, nothing else there', async () => {
     const processed: string[] = [];
     const polluted = '---\nsources: ["[[Notizen/Foo.md]]"]\n---\n# P\n';
+    // Review of PR #2, round 9, item 3: outside the home folder only a page
+    // the plugin wrote (its `generation_complete` key or its stub marker) is
+    // touched, as deleteEmptyStubs does; a user's own note there is not.
+    const written = '---\nsources: ["[[Notizen/Foo.md]]"]\ngeneration_complete: true\n---\n# P\n';
+    const stub = '---\nstub: true\nsources: ["[[Notizen/Foo.md]]"]\n---\n# P\n';
     const byPath = new Map<string, string>([
       ['wiki/sources/Polluted.md', polluted],
-      ['topics/music/entities/Polluted.md', polluted],
+      ['topics/music/entities/Written.md', written],
+      ['topics/music/entities/Stub.md', stub],
+      ['topics/music/entities/Users own.md', polluted],
       ['topics/music/rehearsal notes.md', polluted],
     ]);
     const app = makeVaultNormalizerApp(byPath, processed);
 
     const result = await normalizeSourcesInFolder(app as unknown as App, 'wiki', false, ['topics/music/entities', 'topics/music/concepts']);
 
-    expect(processed.sort()).toEqual(['topics/music/entities/Polluted.md', 'wiki/sources/Polluted.md']);
-    expect(result.filesCleaned).toBe(2);
+    expect(processed.sort()).toEqual([
+      'topics/music/entities/Stub.md', 'topics/music/entities/Written.md', 'wiki/sources/Polluted.md',
+    ]);
+    expect(result.filesCleaned).toBe(3);
   });
 
   it('does not process a clean wiki file', async () => {
