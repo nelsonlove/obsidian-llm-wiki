@@ -229,6 +229,23 @@ describe('LogWriter', () => {
     expect(content).toContain('**Filed in the home folder (no usable folder pick)**：1 — Saxophone (no LLM client)');
   });
 
+  // Review of PR #2, round 4, finding 2: an ignored `wiki-folder:` value has
+  // its own label, one entry per source, apart from the home-folder line.
+  it('appendIngest names ignored wiki-folder values under their own label', async () => {
+    const writeFile = vi.fn().mockResolvedValue(undefined);
+    const writer = new LogWriter({
+      wikiFolder: 'wiki', wikiLanguage: 'de',
+      commandName: TEXTS.en.cmdViewHistory,
+      readFile: vi.fn().mockResolvedValue('# Wiki Operation Log\n'), writeFile,
+    });
+    await writer.appendIngest('ingest', makeAnalysis(), [], undefined, undefined, undefined, [], [
+      { source: 'notes/n.md', value: 'nowhere' },
+    ]);
+    const [, content] = writeFile.mock.calls[0] as [string, string];
+    expect(content).toContain('**Ignorierte wiki-folder-Werte**：1 — notes/n.md ("nowhere")');
+    expect(content).not.toContain('Filed in the home folder');
+  });
+
   it('appendIngest writes no filing line when every page was filed', async () => {
     const writeFile = vi.fn().mockResolvedValue(undefined);
     const writer = new LogWriter({

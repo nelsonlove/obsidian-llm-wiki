@@ -195,6 +195,7 @@ export class WikiEngine {
    *  (one wiki across several folders). Consumed by `updateLog` like
    *  `pendingMoves`, and cleared at the end of the run. */
   private pendingFilingFallbacks: Array<{ name: string; reason: string }> = [];
+  private pendingIgnoredWikiFolders: Array<{ source: string; value: string }> = [];
   /** "Ask me" filing: one confirmation at a time, in arrival order. */
   private filingConfirmChain: Promise<unknown> = Promise.resolve();
   /** The filing step's state for the running ingest; a fresh one per run. */
@@ -317,6 +318,7 @@ export class WikiEngine {
       onContradiction: c => this.triageContradictions?.push(c),
       onPageMoved: move => this.pendingMoves.push(move),
       onFilingFallback: fallback => { this.pendingFilingFallbacks.push(fallback); },
+      onIgnoredWikiFolder: notice => { this.pendingIgnoredWikiFolders.push(notice); },
       confirmFiling: request => this.confirmFiling(request),
       isInteractiveRun: () => this.runInteractive,
       getFilingRun: () => this.filingRun,
@@ -1427,6 +1429,7 @@ export class WikiEngine {
       this.triageContradictions = null;
       this.pendingMoves = [];
       this.pendingFilingFallbacks = [];
+      this.pendingIgnoredWikiFolders = [];
       this.filingRun = undefined;
       this.runInteractive = false;
       this.endIngestion();
@@ -3023,7 +3026,9 @@ export class WikiEngine {
     this.pendingMoves = [];
     const filingFallbacks = this.pendingFilingFallbacks;
     this.pendingFilingFallbacks = [];
-    return this.logWriter.appendIngest(operation, analysis, contradictions, metrics, staged, moves, filingFallbacks);
+    const ignoredWikiFolders = this.pendingIgnoredWikiFolders;
+    this.pendingIgnoredWikiFolders = [];
+    return this.logWriter.appendIngest(operation, analysis, contradictions, metrics, staged, moves, filingFallbacks, ignoredWikiFolders);
   }
 
   /**

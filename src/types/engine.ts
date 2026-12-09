@@ -76,6 +76,11 @@ export interface EngineContext {
    */
   onFilingFallback?: (fallback: { name: string; reason: string }) => void;
   /**
+   * Fired once per source in a run when its `wiki-folder:` value names no
+   * wiki folder. The run's log entry lists it under its own label.
+   */
+  onIgnoredWikiFolder?: (notice: { source: string; value: string }) => void;
+  /**
    * "Ask me" filing: show the model's pick with the other wiki folders and
    * return the folder to use, or null to keep the pick.
    */

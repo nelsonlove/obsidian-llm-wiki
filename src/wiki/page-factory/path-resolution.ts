@@ -105,6 +105,9 @@ export interface PathResolutionContext extends AliasesContext {
   /** Told when the filing step could not place a new page and used the home
    *  folder instead (unknown folder, failed call, no call). For the log. */
   onFilingFallback?: (fallback: FilingFallback) => void;
+  /** Told when a source note's `wiki-folder:` value names no wiki folder,
+   *  once per source in a run. For the log. */
+  onIgnoredWikiFolder?: (notice: { source: string; value: string }) => void;
   /** "Ask me" mode: show the filing pick with the other folders and return
    *  the folder to use, or null to keep the pick. Only called when the
    *  `wikiFilingAskMe` setting is on. */
@@ -174,14 +177,14 @@ async function readFrontmatterFolder(
   ctx: PathResolutionContext,
   sourcePath: string | undefined,
   roots: readonly WikiRoot[],
-  pageName: string,
 ): Promise<string | null> {
   // Only a markdown note carries frontmatter; a PDF or an image is not read.
   if (!sourcePath || !sourcePath.toLowerCase().endsWith('.md')) return null;
   const cache = ctx.getFilingRun?.()?.sourceFolders;
+  const cached = cache?.has(sourcePath) === true;
   let raw: string | null;
-  if (cache?.has(sourcePath)) {
-    raw = cache.get(sourcePath) ?? null;
+  if (cached) {
+    raw = cache!.get(sourcePath) ?? null;
   } else {
     const content = await ctx.tryReadFile(sourcePath);
     const value: unknown = content ? parseFrontmatter(content)?.['wiki-folder'] : undefined;
@@ -192,13 +195,9 @@ async function readFrontmatterFolder(
   const wanted = normalizeFolderPath(raw);
   const found = roots.find(r => normalizeFolderPath(r.path) === wanted)?.path ?? null;
   // A value naming no wiki folder is ignored (the model files the page), and
-  // the log says so with the value, so a typo in the note can be found.
-  if (found === null) {
-    ctx.onFilingFallback?.({
-      name: pageName,
-      reason: `wiki-folder: ${JSON.stringify(raw)} in ${sourcePath} names no wiki folder; the model filed the page`,
-    });
-  }
+  // the log says so with the value, so a typo in the note can be found. Once
+  // per source: a cached value was reported when it was read.
+  if (found === null && !cached) ctx.onIgnoredWikiFolder?.({ source: sourcePath, value: raw });
   return found;
 }
 
@@ -272,7 +271,7 @@ async function planFiling(
   filingSource: FilingSource | undefined,
 ): Promise<FilingPlan> {
   const multiRoot = roots.length > 1;
-  const overrideRoot = multiRoot ? await readFrontmatterFolder(ctx, filingSource?.sourcePath, roots, name) : null;
+  const overrideRoot = multiRoot ? await readFrontmatterFolder(ctx, filingSource?.sourcePath, roots) : null;
   const filingByModel = multiRoot && overrideRoot === null;
   const createPath = overrideRoot !== null ? pathIn(overrideRoot) : slugPath;
   const fallBack = (path: string, reason: string): ResolvedPathResult => {

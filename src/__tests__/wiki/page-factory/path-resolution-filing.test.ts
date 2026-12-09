@@ -33,6 +33,7 @@ function makeCtx(opts: {
   const reads: string[] = [];
   const calls: Call[] = [];
   const fallbacks: Array<{ name: string; reason: string }> = [];
+  const ignoredFolders: Array<{ source: string; value: string }> = [];
   const confirmRequests: Array<{ name: string; pick: string; folders: string[]; signal?: AbortSignal }> = [];
   const ctx: PathResolutionContext = {
     settings: {
@@ -61,6 +62,7 @@ function makeCtx(opts: {
     async buildSystemPrompt() { return 'system'; },
     async getExistingWikiPages() { return opts.pages ?? []; },
     onFilingFallback: f => { fallbacks.push(f); },
+    onIgnoredWikiFolder: n => { ignoredFolders.push(n); },
     isInteractiveRun: () => opts.interactive === true,
     getAbortSignal: () => opts.signal,
     ...(opts.run ? { getFilingRun: () => opts.run } : {}),
@@ -73,7 +75,7 @@ function makeCtx(opts: {
         }
       : {}),
   };
-  return { ctx, calls, fallbacks, files, confirmRequests, reads };
+  return { ctx, calls, fallbacks, ignoredFolders, files, confirmRequests, reads };
 }
 
 const musicRow: WikiFolderRow = { id: 'r1', type: 'folder', value: 'topics/music', description: 'Songs and players' };
@@ -197,7 +199,7 @@ describe('filing — several wiki folders', () => {
   });
 
   it('a `wiki-folder:` value that is not a wiki folder is ignored, and the log is told', async () => {
-    const { ctx, fallbacks } = makeCtx({
+    const { ctx, fallbacks, ignoredFolders } = makeCtx({
       rows: [musicRow],
       pages: [somePage],
       files: { 'notes/n.md': '---\nwiki-folder: nowhere\n---\nBody' },
@@ -206,9 +208,23 @@ describe('filing — several wiki folders', () => {
     const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.', undefined, { sourcePath: 'notes/n.md' });
     expect(r.path).toBe('topics/music/entities/Saxophone.md');
     // Review of PR #2, round 3, finding 7: the ignored value is reported.
-    expect(fallbacks).toHaveLength(1);
-    expect(fallbacks[0].name).toBe('Saxophone');
-    expect(fallbacks[0].reason).toContain('"nowhere"');
+    // Round 4, finding 2: on its own channel, not as a home-folder fallback.
+    expect(ignoredFolders).toEqual([{ source: 'notes/n.md', value: 'nowhere' }]);
+    expect(fallbacks).toEqual([]);
+  });
+
+  // Review of PR #2, round 4, finding 2: once per source in a run.
+  it('a bad `wiki-folder:` value is reported once per source in a run', async () => {
+    const { ctx, ignoredFolders } = makeCtx({
+      rows: [musicRow],
+      pages: [somePage],
+      run: createFilingRunState(),
+      files: { 'notes/n.md': '---\nwiki-folder: nowhere\n---\nBody' },
+      reply: '{"match": false, "path": null, "folder": "topics/music"}',
+    });
+    await resolvePagePath(ctx, 'Saxophone', 'entity', 'x', undefined, { sourcePath: 'notes/n.md' });
+    await resolvePagePath(ctx, 'Trumpet', 'entity', 'y', undefined, { sourcePath: 'notes/n.md' });
+    expect(ignoredFolders).toEqual([{ source: 'notes/n.md', value: 'nowhere' }]);
   });
 
   it('sample titles: up to 5 page titles per folder when the setting is on', async () => {

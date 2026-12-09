@@ -105,6 +105,9 @@ export class LogWriter {
     /** New pages the filing step put in the home folder because it had no
      *  usable pick (one wiki across several folders). */
     filingFallbacks?: ReadonlyArray<{ name: string; reason: string }>,
+    /** Source notes whose `wiki-folder:` value names no wiki folder; the
+     *  model filed their pages. One entry per source. */
+    ignoredWikiFolders?: ReadonlyArray<{ source: string; value: string }>,
   ): Promise<void> {
     const logPath = `${this.wikiFolder}/log.md`;
     const { date, time } = this.timestamp();
@@ -131,6 +134,10 @@ export class LogWriter {
       // English, as the unanswered-names line above: a diagnostic, not a label.
       entry += `**Filed in the home folder (no usable folder pick)**：${filingFallbacks.length} — ` +
         `${filingFallbacks.map(f => `${f.name} (${f.reason})`).join('; ')}\n\n`;
+    }
+    if (ignoredWikiFolders && ignoredWikiFolders.length > 0) {
+      entry += `**${labels.ignoredWikiFolders}**：${ignoredWikiFolders.length} — ` +
+        `${ignoredWikiFolders.map(i => `${i.source} (${JSON.stringify(i.value)})`).join('; ')}\n\n`;
     }
     if (metrics?.embeddedImageAnalysis) {
       const image = metrics.embeddedImageAnalysis;
