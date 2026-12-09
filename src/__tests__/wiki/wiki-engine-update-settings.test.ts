@@ -132,6 +132,28 @@ describe('WikiEngine.updateSettings — Bug C 3.2 cache invalidation', () => {
     expect(engine.rootsChanged).toBe(false);
   });
 
+  // Review of PR #2, round 3, finding 5: a description is in the cached roots
+  // (it goes to the filing prompt) but does not change which pages exist.
+  it('a description change refreshes the cached folders without reporting a roots change', () => {
+    const engine = harness.engine as unknown as {
+      settings: Record<string, unknown>;
+      updateSettings: (s: unknown) => boolean;
+      rootsChanged: boolean;
+      getWikiRoots: () => Array<{ path: string; description: string }>;
+    };
+    const rows = [{ id: 'r1', type: 'folder', value: 'test3' }];
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: rows });
+    expect(engine.getWikiRoots()[1]?.description).toBe('');
+
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: [{ ...rows[0], description: 'Old notes' }] });
+    expect(engine.rootsChanged).toBe(false);
+    expect(engine.getWikiRoots()[1]?.description).toBe('Old notes');
+
+    engine.updateSettings({ ...engine.settings, wikiHomeDescription: 'Main' });
+    expect(engine.rootsChanged).toBe(false);
+    expect(engine.getWikiRoots()[0]?.description).toBe('Main');
+  });
+
   it('returns false when wikiFolder is unchanged', async () => {
     const engine = harness.engine as unknown as {
       pagesCache: unknown;

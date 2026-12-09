@@ -594,12 +594,22 @@ export class WikiEngine {
     const wikiFolderChanged = settings.wikiFolder !== this.settings.wikiFolder;
     // The other wiki folders key the same caches; a row change drops them too,
     // without reporting a home-folder change to the caller.
-    const rowsChanged = JSON.stringify(settings.wikiFolderRows ?? []) !== JSON.stringify(this.settings.wikiFolderRows ?? []);
+    // A description goes to the filing prompt but does not change which pages
+    // are wiki pages: it refreshes the cached folders and nothing else.
+    const rowShape = (s: LLMWikiSettings) => JSON.stringify(
+      (Array.isArray(s.wikiFolderRows) ? s.wikiFolderRows : []).map(r => [r?.id, r?.type, r?.value]),
+    );
+    const rowDescriptions = (s: LLMWikiSettings) => JSON.stringify([
+      s.wikiHomeDescription ?? '',
+      ...(Array.isArray(s.wikiFolderRows) ? s.wikiFolderRows : []).map(r => r?.description ?? ''),
+    ]);
+    const rowsChanged = rowShape(settings) !== rowShape(this.settings);
+    const descriptionsChanged = rowDescriptions(settings) !== rowDescriptions(this.settings);
     this.settings = settings;
     this.ctx.settings = settings;
     this.lastRootsChanged = wikiFolderChanged || rowsChanged;
+    if (this.lastRootsChanged || descriptionsChanged) this.rootsCache = null;
     if (this.lastRootsChanged) {
-      this.rootsCache = null;
       this.invalidatePageCaches();
     }
     return wikiFolderChanged;
