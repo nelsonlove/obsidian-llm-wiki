@@ -39,12 +39,18 @@ describe('wiki folders: refusal text', () => {
     expect(refusedStatusText(getText, [])).toBe('');
   });
 
-  it('the test box names the row and the reason', () => {
-    expect(claimText(getText, { kind: 'refused', index: 1, reason: 'nested' }))
-      .toBe('Row 3 matches this folder, but it is not added: it is inside another wiki folder, or holds one');
-    expect(claimText(getText, { kind: 'home' })).toBe(TEXTS.en.wikiFoldersTestHome);
-    expect(claimText(getText, { kind: 'row', index: 0 })).toBe('Claimed by row 2');
-    expect(claimText(getText, { kind: 'reserved' })).toBe(TEXTS.en.wikiFoldersTestReserved);
-    expect(claimText(getText, { kind: 'none' })).toBe(TEXTS.en.wikiFoldersTestNone);
+  // Review of PR #2, round 7, finding 6: the row is named by its value and
+  // its description, not by a number.
+  it('the test box names the row by its value and description, and the reason', () => {
+    const rows = [
+      { id: 'a', type: 'folder' as const, value: 'topics/music', description: 'Music notes' },
+      { id: 'b', type: 'glob' as const, value: 'projects/*' },
+    ];
+    expect(claimText(getText, { kind: 'refused', index: 1, reason: 'nested' }, rows))
+      .toBe('Row "projects/*" matches this folder, but it is not added: it is inside another wiki folder, or holds one');
+    expect(claimText(getText, { kind: 'home' }, rows)).toBe(TEXTS.en.wikiFoldersTestHome);
+    expect(claimText(getText, { kind: 'row', index: 0 }, rows)).toBe('Claimed by row "topics/music" (Music notes)');
+    expect(claimText(getText, { kind: 'reserved' }, rows)).toBe(TEXTS.en.wikiFoldersTestReserved);
+    expect(claimText(getText, { kind: 'none' }, rows)).toBe(TEXTS.en.wikiFoldersTestNone);
   });
 });

@@ -53,16 +53,24 @@ export function refusedStatusText(getText: GetText, refused: ReadonlyArray<{ pat
   return fillText(getText('wikiFoldersRefused'), { path: first.path, reason: getText(REASON_KEYS[first.reason]) }) + more;
 }
 
-/** What the "test a folder" box says for a claim. Rows are numbered from 2:
- *  the home folder is the first wiki folder. */
-export function claimText(getText: GetText, claim: RowClaim): string {
+/** A row as the user knows it: its value in quotes, and its description
+ *  after it when it has one. */
+function rowLabel(row: WikiFolderRow | undefined): string {
+  if (!row) return '""';
+  const description = row.description?.trim();
+  return description ? `"${row.value}" (${description})` : `"${row.value}"`;
+}
+
+/** What the "test a folder" box says for a claim; a row is named by its
+ *  value and description, which are what the user sees in the list. */
+export function claimText(getText: GetText, claim: RowClaim, rows: readonly WikiFolderRow[]): string {
   switch (claim.kind) {
     case 'home': return getText('wikiFoldersTestHome');
-    case 'row': return fillText(getText('wikiFoldersTestRow'), { n: String(claim.index + 2) });
+    case 'row': return fillText(getText('wikiFoldersTestRow'), { row: rowLabel(rows[claim.index]) });
     case 'reserved': return getText('wikiFoldersTestReserved');
     case 'refused':
       return fillText(getText('wikiFoldersTestRefused'), {
-        n: String(claim.index + 2),
+        row: rowLabel(rows[claim.index]),
         reason: getText(REASON_KEYS[claim.reason]),
       });
     default: return getText('wikiFoldersTestNone');
@@ -271,7 +279,8 @@ function renderTestFolder(
     .setPlaceholder(tab.getText('wikiFoldersTestPlaceholder'))
     .onChange(value => {
       if (value.trim().length === 0) { testResultEl.setText(''); return; }
-      const claim = claimingRow(tempSettings.wikiFolder, rows(), value, listVaultFolders(tab.app), tab.app.vault.configDir);
-      testResultEl.setText(claimText(key => tab.getText(key), claim));
+      const current = rows();
+      const claim = claimingRow(tempSettings.wikiFolder, current, value, listVaultFolders(tab.app), tab.app.vault.configDir);
+      testResultEl.setText(claimText(key => tab.getText(key), claim, current));
     }));
 }
