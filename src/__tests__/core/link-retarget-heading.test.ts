@@ -6,6 +6,7 @@ import {
   applyEditsToText,
   countFrontmatterLinksTo,
   countTextLinksTo,
+  rebuildReference,
 } from '../../core/link-retarget';
 import { createFakeLinkVault } from '../__support__/link-vault';
 
@@ -304,6 +305,18 @@ describe('review round 7', () => {
 
   it('reads the rest of the file as text when a fence is never closed (finding 3)', () => {
     expect(count(['Before [[Beta]].', '```', '[[Beta]]', 'and [[Beta]]'])).toBe(3);
+  });
+
+  it('countTextLinksTo skips the frontmatter sources: key, block and flow (round 8, finding 4)', () => {
+    expect(count(['---', 'sources:', '  - "[[Beta]]"', 'up: "[[Beta]]"', '---', 'Body [[Beta]].'])).toBe(2);
+    expect(count(['---', 'sources: ["[[Beta]]"]', '---', 'Body.'])).toBe(0);
+    expect(count(['---\r', 'sources:\r', '  - "[[Beta]]"\r', '---\r', 'Body.'])).toBe(0);
+    expect(count(['Body.', 'sources: [[Beta]]'])).toBe(1);
+  });
+
+  it('encodes a % in a markdown link destination as %25 (round 8, finding 6)', () => {
+    const ref = { link: 'Beta.md', original: '[b](Beta.md)', position: { start: { offset: 0 }, end: { offset: 12 } } };
+    expect(rebuildReference(ref, { linkpath: '50% off', anchor: '#Beta' })).toBe('[b](50%25%20off.md#Beta)');
   });
 
   it('keeps the link-reduced text of a rewritten wikilink in a note outside the wiki (finding 4)', async () => {

@@ -361,6 +361,26 @@ function withoutCode(text: string): string {
     .replace(/%%[\s\S]*?(?:%%|(?![\s\S]))/g, '');
 }
 
+/**
+ * The text with the frontmatter `sources:` key and its value lines left out,
+ * as `countFrontmatterLinksTo` leaves them out (#835: provenance records).
+ * A value line is indented, a list item, a comment, or a flow list's `]`.
+ */
+function withoutSourcesKey(text: string): string {
+  const lines = text.split('\n');
+  if (lines[0].trimEnd() !== '---') return text;
+  const end = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(l));
+  if (end < 0) return text;
+  const out = [lines[0]];
+  let inSources = false;
+  for (const line of lines.slice(1, end)) {
+    if (/^sources\s*:/.test(line)) inSources = true;
+    else if (inSources && !/^([ \t]|-|#|\]|\r?$)/.test(line)) inSources = false;
+    if (!inSources) out.push(line);
+  }
+  return [...out, ...lines.slice(end)].join('\n');
+}
+
 /** The linkpath of a markdown link destination: no `<>`, no title, no `#subpath`, decoded. */
 function markdownLinkpath(dest: string): string | null {
   const trimmed = dest.trim();
@@ -387,7 +407,7 @@ export function countTextLinksTo(
   fromPath: string,
   destPath: string
 ): number {
-  const plain = withoutCode(text);
+  const plain = withoutCode(withoutSourcesKey(text));
   const resolves = (linkpath: string | null): boolean =>
     !!linkpath && metadataCache.getFirstLinkpathDest(linkpath, fromPath)?.path === destPath;
   let count = 0;
@@ -426,15 +446,16 @@ const WIKI_LINK_RE = /^(!?)\[\[([\s\S]*)\]\]$/;
 /** A markdown link's destination: the URL (bare or `<…>`) and an optional quoted or parenthesised title. */
 const MD_DEST_RE = /^(<[^>]*>|[^\s<>]+)(\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?$/;
 
-const MD_URL_ESCAPES: Record<string, string> = { ' ': '%20', '(': '%28', ')': '%29', '<': '%3C', '>': '%3E' };
+const MD_URL_ESCAPES: Record<string, string> = { '%': '%25', ' ': '%20', '(': '%28', ')': '%29', '<': '%3C', '>': '%3E' };
 
 /**
  * Encode a markdown link URL part as Obsidian writes it: only the characters
- * that would end or break the destination are escaped. Other characters,
- * non-ASCII ones included, are written as they are.
+ * that would end or break the destination are escaped, and `%`, which the
+ * reader decodes. Other characters, non-ASCII ones included, are written as
+ * they are. One pass, so an added `%20` is not encoded again.
  */
 function encodeMarkdownUrl(raw: string): string {
-  return raw.replace(/[ ()<>]/g, c => MD_URL_ESCAPES[c]);
+  return raw.replace(/[% ()<>]/g, c => MD_URL_ESCAPES[c]);
 }
 
 /**
