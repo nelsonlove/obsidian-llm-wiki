@@ -44,9 +44,13 @@ export class FilingConfirmModal extends Modal {
       this.opts.onChoice(null);
       return;
     }
-    signal?.addEventListener('abort', () => { this.close(); }, { once: true });
+    signal?.addEventListener('abort', this.onAbort, { once: true });
     super.open();
   }
+
+  /** Closes on the run's abort; taken off the signal on close, so a run that
+   *  asks many times does not pile listeners on one signal. */
+  private readonly onAbort = (): void => { this.close(); };
 
   onOpen(): void {
     const { texts, folders, pick } = this.opts;
@@ -73,6 +77,7 @@ export class FilingConfirmModal extends Modal {
   }
 
   onClose(): void {
+    this.opts.signal?.removeEventListener('abort', this.onAbort);
     this.contentEl.empty();
     // Escape / X / click-outside: keep the model's pick, exactly once.
     if (!this.decided) {
