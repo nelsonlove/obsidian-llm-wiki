@@ -332,3 +332,23 @@ describe('review round 7', () => {
     expect(fake.read('wiki/concepts/Eps.md')).toBe('See [[Alpha#Part]].\n');
   });
 });
+
+describe('review round 10', () => {
+  const OLD = 'wiki/entities/Source (old).md';
+  const countTo = (dest: string, text: string): number => {
+    const fake = createFakeLinkVault({ [FROM]: '# Beta\n', [TO]: '# Alpha\n', [OLD]: '# Old\n' });
+    return countTextLinksTo(fake.metadataCache, text, TO, dest);
+  };
+
+  it('reads a markdown destination in <…> or with balanced parentheses whole (item 3)', () => {
+    expect(countTo(OLD, 'See [see](<Source (old).md>).')).toBe(1);
+    expect(countTo(OLD, 'See [see](Source%20(old).md "t").')).toBe(1);
+    expect(countTo(FROM, 'See [b](Beta.md "t") and [w](https://example.com/(Beta)).')).toBe(1);
+    expect(countTo(FROM, "See [b](Beta.md \"a (t)\"), [o](Other's.md) and [e]().")).toBe(1);
+  });
+
+  it('counts a markdown link whose destination cannot be parsed as blocking (item 3)', () => {
+    expect(countTo(OLD, 'See [see](Source (old) and more).')).toBe(1);
+    expect(countTo(OLD, 'See [see](<Source (old).md).')).toBe(1);
+  });
+});

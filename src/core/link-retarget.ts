@@ -416,10 +416,61 @@ export function countTextLinksTo(
   for (const m of plain.matchAll(/!?\[\[([^\]\n]+?)\]\]/g)) {
     if (resolves(m[1].split(/\\?\|/)[0].split('#')[0].trim())) count++;
   }
-  for (const m of plain.matchAll(/!?\[[^\]\n]*\]\(([^)\n]*)\)/g)) {
-    if (resolves(markdownLinkpath(m[1]))) count++;
+  for (const dest of markdownDestinations(plain)) {
+    // A destination that does not parse could point anywhere: it blocks.
+    if (dest === null || resolves(markdownLinkpath(dest))) count++;
   }
   return count;
+}
+
+/**
+ * The destinations of the markdown links in `text`, each the whole text
+ * between `](` and its closing `)`: a `<…>` part is read whole, and a bare
+ * one with balanced parentheses, so `[a](<Page (old).md>)` is one link to
+ * `Page (old).md`. Null for a link whose destination does not parse.
+ */
+function markdownDestinations(text: string): Array<string | null> {
+  const out: Array<string | null> = [];
+  const open = /!?\[[^\]\n]*\]\(/g;
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    const start = m.index + m[0].length;
+    const end = destinationEnd(text, start);
+    if (end < 0) {
+      out.push(null);
+      continue;
+    }
+    const inner = text.slice(start, end).trim();
+    out.push(inner === '' || MD_DEST_RE.test(inner) ? inner : null);
+    open.lastIndex = end + 1;
+  }
+  return out;
+}
+
+/** The index of the `)` that closes a markdown destination starting at `start`, or -1. */
+function destinationEnd(text: string, start: number): number {
+  let i = start;
+  while (text[i] === ' ' || text[i] === '\t') i++;
+  if (text[i] === '<') {
+    const close = text.slice(i).search(/[>\n]/);
+    if (close < 0 || text[i + close] !== '>') return -1;
+    i += close + 1;
+  }
+  let depth = 0;
+  for (; i < text.length && text[i] !== '\n'; i++) {
+    const c = text[i];
+    if (c === '\\') i++;
+    else if ((c === '"' || c === "'") && /\s/.test(text[i - 1])) {
+      // A title: `Page.md "A (title)"`. A quote inside a path is not one.
+      const close = text.indexOf(c, i + 1);
+      if (close < 0 || text.slice(i, close).includes('\n')) return -1;
+      i = close;
+    } else if (c === '(') depth++;
+    else if (c === ')') {
+      if (depth === 0) return i;
+      depth--;
+    }
+  }
+  return -1;
 }
 
 export interface HeadingRetargetPlan {
