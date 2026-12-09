@@ -661,6 +661,7 @@ export const DE_TEXTS = {
     mergeBusy: 'Warten Sie, bis die laufende Aufnahme oder Prüfung beendet ist.',
     mergeNoTargets: 'Es gibt keine andere Wiki-Seite zum Zusammenführen.',
     mergeNotWikiPage: 'Diese Seite ist keine Wiki-Seite und kann nicht zusammengeführt werden.',
+    mergePartialFailure: 'In {target} zusammengeführt, aber ein späterer Schritt schlug fehl ({error}), daher bleibt {source} erhalten.',
     noActiveFile: 'Keine Datei geöffnet',
     mdOnlyFile: 'Nur Markdown-Dateien können aufgenommen werden',
     ingestSingleFileStart: 'Verarbeite: {filename}',

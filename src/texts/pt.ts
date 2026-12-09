@@ -660,6 +660,7 @@ export const PT_TEXTS = {
     mergeBusy: 'Aguarde o fim da ingestão ou da verificação em andamento.',
     mergeNoTargets: 'Não há outra página do wiki na qual mesclar.',
     mergeNotWikiPage: 'Esta página não é uma página do wiki, então não pode ser mesclada.',
+    mergePartialFailure: 'Mesclada em {target}, mas uma etapa posterior falhou ({error}), então {source} foi mantida.',
     noActiveFile: 'Nenhum arquivo aberto',
     mdOnlyFile: 'Apenas arquivos Markdown podem ser ingeridos',
     ingestSingleFileStart: 'Ingerindo: {filename}',

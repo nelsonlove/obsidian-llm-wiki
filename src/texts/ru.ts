@@ -616,6 +616,7 @@ export const RU_TEXTS = {
     mergeBusy: 'Дождитесь окончания текущего импорта или проверки.',
     mergeNoTargets: 'Нет другой страницы вики для объединения.',
     mergeNotWikiPage: 'Эта страница не является страницей вики, поэтому её нельзя объединить.',
+    mergePartialFailure: 'Объединено с {target}, но следующий шаг не удался ({error}), поэтому {source} сохранена.',
     noActiveFile: 'В настоящее время ни один файл не открыт',
     mdOnlyFile: 'Можно импортировать только файлы Markdown',
     ingestSingleFileStart: 'Обработка: {filename}',

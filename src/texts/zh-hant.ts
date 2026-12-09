@@ -588,6 +588,7 @@ export const ZH_HANT_TEXTS = {
     mergeBusy: '請等待目前的攝入或檢查完成。',
     mergeNoTargets: '沒有其他可合併到的 Wiki 頁面。',
     mergeNotWikiPage: '此頁面不是 Wiki 頁面，無法合併。',
+    mergePartialFailure: '已合併到 {target}，但後續步驟失敗（{error}），因此保留了 {source}。',
     noActiveFile: '當前沒有開啟的檔案',
     mdOnlyFile: '僅支援攝入 Markdown 檔案',
     ingestSingleFileStart: '正在攝入：{filename}',

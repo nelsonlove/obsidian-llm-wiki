@@ -660,6 +660,7 @@ export const ES_TEXTS = {
     mergeBusy: 'Espera a que termine la ingesta o la revisión en curso.',
     mergeNoTargets: 'No hay otra página del wiki en la que fusionar.',
     mergeNotWikiPage: 'Esta página no es una página del wiki, así que no se puede fusionar.',
+    mergePartialFailure: 'Fusionada en {target}, pero un paso posterior falló ({error}), así que se conserva {source}.',
     noActiveFile: 'No hay ningún archivo abierto',
     mdOnlyFile: 'Solo se pueden ingerir archivos Markdown',
     ingestSingleFileStart: 'Procesando: {filename}',

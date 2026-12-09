@@ -589,6 +589,7 @@ export const ZH_TEXTS = {
     mergeBusy: '请等待当前的摄入或检查完成。',
     mergeNoTargets: '没有其他可合并到的 Wiki 页面。',
     mergeNotWikiPage: '此页面不是 Wiki 页面，无法合并。',
+    mergePartialFailure: '已合并到 {target}，但后续步骤失败（{error}），因此保留了 {source}。',
     noActiveFile: '当前没有打开的文件',
     mdOnlyFile: '仅支持摄入 Markdown 文件',
     ingestSingleFileStart: '正在摄入：{filename}',

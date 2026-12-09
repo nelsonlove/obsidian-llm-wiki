@@ -612,6 +612,7 @@ export const TH_TEXTS = {
     mergeBusy: 'โปรดรอให้การนำเข้าหรือการตรวจสอบที่กำลังทำอยู่เสร็จก่อน',
     mergeNoTargets: 'ไม่มีหน้าวิกิอื่นให้รวมเข้าไป',
     mergeNotWikiPage: 'หน้านี้ไม่ใช่หน้าวิกิ จึงรวมไม่ได้',
+    mergePartialFailure: 'รวมเข้ากับ {target} แล้ว แต่ขั้นตอนถัดไปล้มเหลว ({error}) จึงเก็บ {source} ไว้',
     noActiveFile: 'ยังไม่มีไฟล์ที่เปิดอยู่',
     mdOnlyFile: 'นำเข้าได้เฉพาะไฟล์ Markdown',
 

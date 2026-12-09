@@ -612,6 +612,7 @@ export const PL_TEXTS = {
     mergeBusy: 'Poczekaj na zakończenie bieżącego wczytywania lub sprawdzania.',
     mergeNoTargets: 'Nie ma innej strony wiki, z którą można scalić.',
     mergeNotWikiPage: 'Ta strona nie jest stroną wiki, więc nie można jej scalić.',
+    mergePartialFailure: 'Scalono z {target}, ale późniejszy krok się nie powiódł ({error}), więc {source} została zachowana.',
     noActiveFile: 'Żaden plik nie jest otwarty',
     mdOnlyFile: 'Wczytywać można tylko pliki Markdown',
 

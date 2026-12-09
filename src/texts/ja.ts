@@ -588,6 +588,7 @@ export const JA_TEXTS = {
     mergeBusy: '実行中の取り込みまたはチェックが終わるまでお待ちください。',
     mergeNoTargets: '統合先となる他の Wiki ページがありません。',
     mergeNotWikiPage: 'このページは Wiki ページではないため、統合できません。',
+    mergePartialFailure: '{target} に統合しましたが、後続の処理が失敗したため（{error}）、{source} は残しました。',
     noActiveFile: '現在開いているファイルはありません',
     mdOnlyFile: 'Markdownファイルのみ取り込み可能です',
     ingestSingleFileStart: '取り込み中：{filename}',

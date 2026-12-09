@@ -57,6 +57,18 @@ describe('mergePageInto', () => {
     expect(notices).toEqual(['Merged wiki/entities/Beta into wiki/entities/Alpha. Links rewritten: 1.']);
   });
 
+  it('still logs and regenerates the index when a step after the target write fails (finding 3)', async () => {
+    const { fake, engine, host, notices, ui } = setup();
+    fake.vault.process = async () => { throw new Error('disk full'); };
+    await mergePageInto(host, SRC, ui(true));
+    expect(engine.logLintFix).toHaveBeenCalledWith('Manual merge', expect.stringContaining('source-kept'));
+    expect(engine.generateIndexFromEngine).toHaveBeenCalled();
+    expect(engine.deleteFile).not.toHaveBeenCalled();
+    expect(notices).toEqual([
+      'Merged into wiki/entities/Alpha, but a later step failed (disk full), so wiki/entities/Beta was kept.',
+    ]);
+  });
+
   it('writes nothing when the preview is cancelled', async () => {
     const { fake, engine, host, notices, ui } = setup();
     await mergePageInto(host, SRC, ui(false));

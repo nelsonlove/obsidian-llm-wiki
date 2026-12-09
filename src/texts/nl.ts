@@ -612,6 +612,7 @@ export const NL_TEXTS = {
     mergeBusy: 'Wacht tot de huidige verwerking of controle klaar is.',
     mergeNoTargets: 'Er is geen andere wikipagina om in samen te voegen.',
     mergeNotWikiPage: 'Deze pagina is geen wikipagina en kan dus niet worden samengevoegd.',
+    mergePartialFailure: 'Samengevoegd in {target}, maar een latere stap mislukte ({error}), dus {source} is bewaard.',
     noActiveFile: 'Er is geen bestand open',
     mdOnlyFile: 'Alleen Markdown-bestanden kunnen worden ingelezen',
 

@@ -613,6 +613,7 @@ export const EN_TEXTS = {
     mergeBusy: 'Wait until the current ingest or lint finishes.',
     mergeNoTargets: 'There is no other wiki page to merge into.',
     mergeNotWikiPage: 'This page is not a wiki page, so it cannot be merged.',
+    mergePartialFailure: 'Merged into {target}, but a later step failed ({error}), so {source} was kept.',
     noActiveFile: 'No file is currently open',
     mdOnlyFile: 'Only Markdown files can be ingested',
 

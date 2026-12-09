@@ -669,6 +669,7 @@ export const IT_TEXTS = {
     mergeBusy: 'Attendi la fine dell\'acquisizione o del controllo in corso.',
     mergeNoTargets: 'Non c\'è un\'altra pagina del wiki in cui unire.',
     mergeNotWikiPage: 'Questa pagina non è una pagina del wiki, quindi non può essere unita.',
+    mergePartialFailure: 'Unita in {target}, ma un passaggio successivo non è riuscito ({error}), quindi {source} è stata mantenuta.',
     noActiveFile: 'Nessun file è attualmente aperto',
     mdOnlyFile: 'Solo i file Markdown possono essere acquisiti',
     ingestSingleFileStart: 'Elaborazione in corso: {filename}',

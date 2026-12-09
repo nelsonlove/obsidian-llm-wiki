@@ -102,17 +102,20 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
       target: shortName(target.path),
       links: result.linksRewritten,
       stale: result.stale,
+      error: result.error ?? '',
     };
     const message =
       result.status === 'merged' ? fill(getText(lang, 'mergeDone'), values)
-        : result.status === 'source-kept' ? fill(getText(lang, 'mergeSourceKept'), values)
+        : result.status === 'source-kept'
+          ? fill(getText(lang, result.error ? 'mergePartialFailure' : 'mergeSourceKept'), values)
           : fill(getText(lang, 'mergeSourceNotDeleted'), values);
 
-    // The merge has landed; a failed index or log write must not report it as failed.
+    // The target is written by now; a failed index or log write must not report the merge as failed.
     try {
       await engine.logLintFix('Manual merge', `- ${values.source} → ${values.target}: ${result.status}, ` +
         `${result.linksRewritten} link(s) rewritten in ${result.filesChanged} file(s)` +
-        (result.stale > 0 ? `, ${result.stale} stale` : ''));
+        (result.stale > 0 ? `, ${result.stale} stale` : '') +
+        (result.error ? `, error: ${result.error}` : ''));
       await engine.generateIndexFromEngine();
     } catch (err) {
       console.error('Manual merge: index or log update failed', err);
