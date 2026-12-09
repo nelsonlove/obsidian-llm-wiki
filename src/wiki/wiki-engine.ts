@@ -515,6 +515,20 @@ export class WikiEngine {
     return this.mergeLock.whenFree();
   }
 
+  /**
+   * Write the merged page through the full write gate, except that it does not
+   * stop on an ingest's cancel: an ingest that waits for the merge holds a
+   * live controller, and its cancel is not meant for the merge.
+   */
+  async writeMergedPage(path: string, content: string): Promise<void> {
+    await this.writeFileWithIntent(path, content, { ...FULL_WRITE_INTENT, cancel: 'none' });
+  }
+
+  /** Tell the file watcher about a write made outside the write gate (a merge's link rewrites). */
+  notifyExternalWrite(path: string): void {
+    this.onFileWrite?.(path);
+  }
+
   endLintOperation(): void {
     if (this.lintAbortController === null) return;
     this.lintAbortController = null;
@@ -1198,12 +1212,6 @@ export class WikiEngine {
       console.debug('Content override length:', opts.contentOverride.length);
     }
 
-    // Fork: a manual merge writing now would race this ingest's writes. It
-    // takes well under a second, so wait for it, before the cancel controller
-    // below is set up. Only when one holds the lock: callers read
-    // `isIngesting()` right after the call, before its first await.
-    if (this.isMerging()) await this.waitForMerge();
-
     // v1.25.0 PR3 follow-up #7 + #8 (Bug C + D, e2e 2026-07-17): cancellation
     // setup + status bar entry MUST happen BEFORE the PDF early-return at
     // :745 — the PDF branch (ingestPdfSource) is an early return that
@@ -1232,6 +1240,13 @@ export class WikiEngine {
       this.abortController = new AbortController();
       this.onIngestionStart?.(file.basename);
     }
+
+    // Fork: a manual merge writing now would race this ingest's writes. It
+    // takes well under a second, so wait for it. The wait comes after the
+    // controller above, so `isIngesting()` is true while it waits and a new
+    // merge refuses to start; and only while a merge holds the lock, so
+    // callers that read `isIngesting()` right after the call still see true.
+    if (this.isMerging()) await this.waitForMerge();
 
     if (await this.maybeRunConversion(file, opts)) return;
     const run = await this.prepareIngestRun(file, opts);

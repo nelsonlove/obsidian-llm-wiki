@@ -1,7 +1,8 @@
-// Fork, manual merge review round 2, finding 7: an ingest that starts while a
-// manual merge is writing waits for the merge before it starts.
+// Fork, manual merge review rounds 2 and 3: an ingest that starts while a
+// manual merge is writing waits for the merge before it does any work, and
+// the merge's own writes do not stop on that waiting ingest's cancel.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { TFile } from 'obsidian';
 import { createWikiEngineHarness } from '../__support__/wiki-engine-harness';
 
@@ -14,31 +15,52 @@ function mdFile(path: string): TFile {
   });
 }
 
+type Spyable = { maybeRunConversion: (...args: unknown[]) => Promise<boolean> };
+
 describe('WikiEngine merge lock', () => {
-  it('holds an ingest until a running merge has finished', async () => {
+  it('marks an ingest as running at once, but holds its work until a running merge has finished (round 3, finding 5)', async () => {
     const h = createWikiEngineHarness();
-    const started: string[] = [];
-    h.engine.setIngestionCallbacks(() => { started.push('ingest'); }, () => {});
+    const work = vi.spyOn(h.engine as unknown as Spyable, 'maybeRunConversion');
 
     let release: () => void = () => {};
     const merge = h.engine.runMerge(() => new Promise<void>(resolve => { release = resolve; }));
     expect(h.engine.isMerging()).toBe(true);
 
     const ingest = h.engine.ingestSource(mdFile('sources/note.md')).catch(() => undefined);
+    expect(h.engine.isIngesting()).toBe(true);
     for (let i = 0; i < 5; i++) await Promise.resolve();
-    expect(started).toEqual([]);
-    expect(h.engine.isIngesting()).toBe(false);
+    expect(work).not.toHaveBeenCalled();
 
     release();
     await merge;
     await ingest;
     expect(h.engine.isMerging()).toBe(false);
-    expect(started).toEqual(['ingest']);
+    expect(work).toHaveBeenCalled();
   });
 
   it('starts an ingest at once when no merge runs', () => {
     const h = createWikiEngineHarness();
     void h.engine.ingestSource(mdFile('sources/note.md')).catch(() => undefined);
     expect(h.engine.isIngesting()).toBe(true);
+  });
+
+  it('a merged-page write does not stop on a waiting ingest\'s cancel (round 3, finding 5)', async () => {
+    const h = createWikiEngineHarness();
+    let release: () => void = () => {};
+    const merge = h.engine.runMerge(() => new Promise<void>(resolve => { release = resolve; }));
+    const ingest = h.engine.ingestSource(mdFile('sources/note.md')).catch(() => undefined);
+    h.engine.cancelIngestion();
+    await expect(h.engine.writeMergedPage('wiki/entities/Alpha.md', '# Alpha\n')).resolves.toBeUndefined();
+    release();
+    await merge;
+    await ingest;
+  });
+
+  it('tells the file watcher about a write the merge makes outside the write gate (round 3, finding 4)', () => {
+    const h = createWikiEngineHarness();
+    const seen: string[] = [];
+    h.engine.setFileWriteCallback(p => { seen.push(p); });
+    h.engine.notifyExternalWrite('Notes/Gamma.md');
+    expect(seen).toEqual(['Notes/Gamma.md']);
   });
 });
