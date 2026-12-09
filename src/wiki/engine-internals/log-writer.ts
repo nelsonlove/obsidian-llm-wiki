@@ -132,7 +132,7 @@ export class LogWriter {
     }
     if (filingFallbacks && filingFallbacks.length > 0) {
       // English, as the unanswered-names line above: a diagnostic, not a label.
-      entry += `**Filed in the home folder (no usable folder pick)**：${filingFallbacks.length} — ` +
+      entry += `**${labels.filingFallbacks}**：${filingFallbacks.length} — ` +
         `${filingFallbacks.map(f => `${f.name} (${f.reason})`).join('; ')}\n\n`;
     }
     if (ignoredWikiFolders && ignoredWikiFolders.length > 0) {

@@ -229,6 +229,21 @@ describe('LogWriter', () => {
     expect(content).toContain('**Filed in the home folder (no usable folder pick)**：1 — Saxophone (no LLM client)');
   });
 
+  // Review of PR #2, round 7, finding 4: the label is in the wiki language.
+  it('appendIngest writes the filing-fallback label in the wiki language', async () => {
+    const writeFile = vi.fn().mockResolvedValue(undefined);
+    const writer = new LogWriter({
+      wikiFolder: 'wiki', wikiLanguage: 'de',
+      commandName: TEXTS.en.cmdViewHistory,
+      readFile: vi.fn().mockResolvedValue('# Wiki Operation Log\n'), writeFile,
+    });
+    await writer.appendIngest('ingest', makeAnalysis(), [], undefined, undefined, undefined, [
+      { name: 'Saxophone', reason: 'no LLM client' },
+    ]);
+    const [, content] = writeFile.mock.calls[0] as [string, string];
+    expect(content).toContain('**Im Home-Ordner abgelegt (keine brauchbare Ordnerwahl)**：1 — Saxophone (no LLM client)');
+  });
+
   // Review of PR #2, round 4, finding 2: an ignored `wiki-folder:` value has
   // its own label, one entry per source, apart from the home-folder line.
   it('appendIngest names ignored wiki-folder values under their own label', async () => {
