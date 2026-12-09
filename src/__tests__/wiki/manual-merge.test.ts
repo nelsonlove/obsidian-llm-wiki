@@ -6,6 +6,7 @@ import {
   type ManualMergeLabels,
 } from '../../wiki/manual-merge';
 import { applyPageGuard } from '../../wiki/page-write-guard';
+import { normalizeProvenanceMarkers } from '../../core/provenance-marker';
 import { createFakeLinkVault, type FakeLinkVault } from '../__support__/link-vault';
 
 const SRC = 'wiki/entities/Beta.md';
@@ -360,7 +361,7 @@ describe('applyManualMerge', () => {
     expect(deleted).toEqual([SRC]);
   });
 
-  it('keeps the source when a link edit was stale (#825 behaviour)', async () => {
+  it('applies a link that moved after the preview at its current offset (round 3, finding 1)', async () => {
     const { deps, fake, deleted } = setup({
       [TGT]: '# Alpha\n',
       [SRC]: '# Beta\n\nText.\n',
@@ -368,6 +369,36 @@ describe('applyManualMerge', () => {
     });
     const p = await plan(deps);
     fake.write('Notes/Gamma.md', 'Changed by hand. See [[Beta]].\n');
+    const result = await applyManualMerge(deps, p);
+    expect(result).toMatchObject({ status: 'merged', stale: 0, linksRewritten: 1 });
+    expect(fake.read('Notes/Gamma.md')).toBe('Changed by hand. See [[Alpha#Beta|Beta]].\n');
+    expect(deleted).toEqual([SRC]);
+  });
+
+  it('refuses before any write when a previewed link was removed after the preview (round 3, finding 1)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    fake.write('Notes/Gamma.md', 'No link now.\n');
+    const result = await applyManualMerge(deps, p);
+    expect(result).toMatchObject({ status: 'not-merged', blockedFiles: ['Notes/Gamma.md'] });
+    expect(fake.read(TGT)).toBe('# Alpha\n');
+    expect(fake.processed).toEqual([]);
+    expect(deleted).toEqual([]);
+  });
+
+  it('keeps the source when a link edit goes stale during the write (#825 behaviour)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    const process = deps.vault.process;
+    deps.vault.process = (file, fn) => process(file, data => fn(`Typed meanwhile. ${data}`));
     const result = await applyManualMerge(deps, p);
     expect(result.status).toBe('source-kept');
     expect(result.stale).toBe(1);
@@ -547,5 +578,161 @@ describe('applyManualMerge', () => {
     });
     await applyManualMerge(deps, await plan(deps));
     expect(deps.getClient).not.toHaveBeenCalled();
+  });
+});
+
+const GUARD = (c: string): string =>
+  applyPageGuard(c, { wikiFolder: 'wiki', preserveCase: false, isWikiContentPage: true }).content;
+
+describe('review round 3', () => {
+  it('keeps non-ASCII, spaced and quoted top-level keys, and reports their conflicts (finding 2)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ntype: entity\n作者: Ann\ndate created: 2026-01-01\n"a b": 1\n---\n\n# Alpha\n',
+      [SRC]: '---\n"type": concept\n作者: Bob\n"c d": 2\nlast seen: 2026-05-01\n---\n\n# Beta\n',
+    });
+    const p = await planManualMerge(deps, {
+      sourcePath: SRC, targetPath: TGT, labels: LABELS, today: TODAY, finalize: GUARD,
+    });
+    const fm = p.mergedContent.slice(0, p.mergedContent.indexOf('\n---', 3) + 4);
+    expect(fm).toMatch(/^type: entity$/m);
+    expect(fm).toMatch(/^作者: Ann$/m);
+    expect(fm).toMatch(/^date created: 2026-01-01$/m);
+    expect(fm).toMatch(/^"a b": 1$/m);
+    expect(fm).toMatch(/^"c d": 2$/m);
+    expect(fm).toMatch(/^last seen: 2026-05-01$/m);
+    expect(fm).not.toContain('Bob');
+    expect(p.droppedFrontmatter).toEqual([
+      { key: 'type', sourceValue: 'concept' },
+      { key: '作者', sourceValue: 'Bob' },
+    ]);
+  });
+
+  it('strips quotes before comparing created and type (finding 8)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ntype: "entity"\ncreated: "2026-03-01"\n---\n\n# Alpha\n',
+      [SRC]: '---\ntype: entity\ncreated: \'2026-02-01\'\n---\n\n# Beta\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toMatch(/^created: 2026-02-01$/m);
+    expect(p.mergedContent).toMatch(/^type: entity$/m);
+    expect(p.droppedFrontmatter).toEqual([]);
+  });
+
+  it('changes only list items in a relation section, and leaves one the source adds nothing to untouched (finding 7)', async () => {
+    const { deps } = setup({
+      'wiki/entities/Gamma.md': '',
+      'wiki/entities/Delta.md': '',
+      'wiki/entities/Epsilon.md': '',
+      [TGT]: [
+        '# Alpha', '',
+        '## Related Entities',
+        'Some people.', '',
+        '- [[Gamma]]', '  a note', '',
+        '- [[Delta]]', '',
+        'Closing line.', '',
+        '## Related Concepts',
+        '- [[Zeta]]', '', '',
+        '- [[Eta]]', '',
+      ].join('\n'),
+      [SRC]: '# Beta\n\nText.\n\n## Related Entities\n\n- [[Delta]]\n- [[Epsilon]]\n',
+    });
+    const p = await plan(deps);
+    const body = p.mergedContent.slice(p.mergedContent.indexOf('# Alpha'));
+    expect(body).toContain([
+      '## Related Entities',
+      'Some people.', '',
+      '- [[Gamma]]', '  a note', '',
+      '- [[Delta]]',
+      '- [[Epsilon]]', '',
+      'Closing line.',
+    ].join('\n'));
+    expect(body).toContain('## Related Concepts\n- [[Zeta]]\n\n\n- [[Eta]]\n');
+  });
+
+  it('re-resolves links in the moved body from the target\'s folder (finding 6)', async () => {
+    const target = 'wiki/concepts/Alpha.md';
+    const { deps } = setup({
+      'wiki/entities/a.png': '',
+      'wiki/entities/Foo.md': '',
+      'wiki/entities/Gamma.md': '',
+      'wiki/concepts/Gamma.md': '',
+      [target]: '# Alpha\n',
+      [SRC]: '# Beta\n\n![[./a.png]] [c](./Foo.md) [[Gamma]] [[concepts/Gamma]]\n',
+    });
+    const p = await planManualMerge(deps, { sourcePath: SRC, targetPath: target, labels: LABELS, today: TODAY });
+    expect(p.mergedContent).toContain('![[entities/a.png]] [c](entities/Foo.md) [[entities/Gamma]] [[concepts/Gamma]]');
+    expect(p.blockedLinks).toBe(0);
+  });
+
+  describe('merging two pages of the sources folder (finding 3)', () => {
+    const S_SRC = 'wiki/sources/Beta.md';
+    const S_TGT = 'wiki/sources/Alpha.md';
+    const planSources = (deps: ManualMergeDeps) => planManualMerge(deps, {
+      sourcePath: S_SRC, targetPath: S_TGT, labels: LABELS, today: TODAY, rewriteSourcesLinks: true,
+    });
+
+    it('rewrites sources: entries in other notes to the target page, and lists those files', async () => {
+      const { deps, fake, deleted } = setup({
+        [S_TGT]: '---\nsources:\n  - "[[Beta]]"\n  - "[[Note One]]"\n---\n\n# Alpha\n',
+        [S_SRC]: '---\nsources:\n  - "[[Beta]]"\n---\n\n# Beta\n\nText.\n',
+        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta]]"\n  - "[[Other]]"\n---\nBody [[Beta]].\n',
+        'wiki/entities/Delta.md': '---\nsources: ["[[sources/Beta]]"]\n---\nBody.\n',
+      });
+      const p = await planSources(deps);
+      expect(p.blockedLinks).toBe(0);
+      expect(p.filesToChange).toEqual([S_TGT, 'wiki/entities/Delta.md', 'wiki/entities/Gamma.md']);
+      // The target's and the source's own entries for the source page are dropped, not turned into self-links.
+      const fm = p.mergedContent.slice(0, p.mergedContent.indexOf('\n---', 3) + 4);
+      expect(fm).not.toContain('[[Beta]]');
+      expect(fm).not.toContain('[[Alpha]]');
+      expect(fm).toContain('[[Note One]]');
+      const result = await applyManualMerge(deps, p);
+      expect(result.status).toBe('merged');
+      expect(fake.read('wiki/entities/Gamma.md')).toBe(
+        '---\nsources:\n  - "[[Alpha]]"\n  - "[[Other]]"\n---\nBody [[Alpha#Beta|Beta]].\n'
+      );
+      expect(fake.read('wiki/entities/Delta.md')).toBe('---\nsources: ["[[sources/Alpha]]"]\n---\nBody.\n');
+      expect(deleted).toEqual([S_SRC]);
+    });
+
+    it('keeps a body provenance marker well formed', async () => {
+      const { deps, fake } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        'wiki/entities/Gamma.md': 'A fact. ^[Source: [[Beta]]]\n',
+      });
+      await applyManualMerge(deps, await planSources(deps));
+      const text = fake.read('wiki/entities/Gamma.md');
+      expect(text).toBe('A fact. ^[Source: [[Alpha#Beta|Beta]]]\n');
+      expect(normalizeProvenanceMarkers(text)).toBe(text);
+    });
+
+    it('refuses before any write when a sources: entry changed after the preview', async () => {
+      const { deps, fake } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta]]"\n---\nBody.\n',
+      });
+      const p = await planSources(deps);
+      fake.write('wiki/entities/Gamma.md', '---\nsources:\n  - "[[Other]]"\n---\nBody.\n');
+      const result = await applyManualMerge(deps, p);
+      expect(result.status).toBe('not-merged');
+      expect(fake.read(S_TGT)).toBe('# Alpha\n');
+    });
+  });
+
+  it('tells the host about every file it rewrites, before writing it (finding 4)', async () => {
+    const { deps, fake } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const order: string[] = [];
+    deps.beforeWrite = path => { order.push(`note ${path}`); };
+    const process = deps.vault.process;
+    deps.vault.process = (file, fn) => { order.push(`write ${file.path}`); return process(file, fn); };
+    await applyManualMerge(deps, await plan(deps));
+    expect(order).toEqual(['note Notes/Gamma.md', 'write Notes/Gamma.md']);
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]].\n');
   });
 });

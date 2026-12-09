@@ -5,12 +5,15 @@ import { describe, it, expect, vi } from 'vitest';
 import { mergePageInto, type MergeEngine, type MergeHost, type MergeUi } from '../../main-commands/merge-commands';
 import { createFakeLinkVault } from '../__support__/link-vault';
 import { MergeLock } from '../../core/merge-lock';
+import { TFile } from 'obsidian'; // mocked in setup.ts
+import { AutoMaintainManager } from '../../schema/auto-maintain';
+import type { WikiEngine } from '../../wiki/wiki-engine';
 import type { LLMWikiSettings, WikiPageRef } from '../../types';
 
 const SRC = 'wiki/entities/Beta.md';
 const TGT = 'wiki/entities/Alpha.md';
 
-function setup(opts: { busy?: boolean; files?: Record<string, string> } = {}) {
+function setup(opts: { busy?: boolean; files?: Record<string, string>; pages?: string[] } = {}) {
   const fake = createFakeLinkVault({
     [SRC]: '# Beta\n\nBeta text.\n',
     [TGT]: '# Alpha\n\nAlpha text.\n',
@@ -25,9 +28,10 @@ function setup(opts: { busy?: boolean; files?: Record<string, string> } = {}) {
     isLintRunning: () => false,
     isMerging: () => lock.isHeld(),
     runMerge: fn => lock.run(fn),
-    getExistingWikiPages: async () => [SRC, TGT].filter(exists).map(page),
+    notifyExternalWrite: vi.fn(),
+    getExistingWikiPages: async () => (opts.pages ?? [SRC, TGT]).filter(exists).map(page),
     tryReadFile: async p => (exists(p) ? fake.read(p) : null),
-    createOrUpdateFile: vi.fn(async (p: string, c: string) => { fake.write(p, c); }),
+    writeMergedPage: vi.fn(async (p: string, c: string) => { fake.write(p, c); }),
     deleteFile: vi.fn(async (p: string) => { fake.remove(p); }),
     generateIndexFromEngine: vi.fn(async () => {}),
     logLintFix: vi.fn(async () => {}),
@@ -77,7 +81,7 @@ describe('mergePageInto', () => {
   it('writes nothing when the preview is cancelled', async () => {
     const { fake, engine, host, notices, ui } = setup();
     await mergePageInto(host, SRC, ui(false));
-    expect(engine.createOrUpdateFile).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
     expect(engine.deleteFile).not.toHaveBeenCalled();
     expect(engine.logLintFix).not.toHaveBeenCalled();
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Beta]].\n');
@@ -89,7 +93,7 @@ describe('mergePageInto', () => {
     const u = ui(true, null);
     await mergePageInto(host, SRC, u);
     expect(u.confirm).not.toHaveBeenCalled();
-    expect(engine.createOrUpdateFile).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
   });
 
   it('refuses while an ingest runs', async () => {
@@ -97,15 +101,15 @@ describe('mergePageInto', () => {
     const u = ui(true);
     await mergePageInto(host, SRC, u);
     expect(u.pickTarget).not.toHaveBeenCalled();
-    expect(engine.createOrUpdateFile).not.toHaveBeenCalled();
-    expect(notices).toEqual(['Wait until the current ingest or lint finishes.']);
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual(['Wait until the current ingest, lint or merge finishes.']);
   });
 
   it('holds the merge lock while it writes, and refuses a second merge then (round 2, finding 7)', async () => {
     const { engine, host, notices, ui } = setup();
     const seen: boolean[] = [];
-    const write = engine.createOrUpdateFile;
-    engine.createOrUpdateFile = vi.fn(async (p: string, c: string) => {
+    const write = engine.writeMergedPage;
+    engine.writeMergedPage = vi.fn(async (p: string, c: string) => {
       seen.push(engine.isMerging());
       await mergePageInto(host, SRC, ui(true));
       return write(p, c);
@@ -113,12 +117,12 @@ describe('mergePageInto', () => {
     await mergePageInto(host, SRC, ui(true));
     expect(seen).toEqual([true]);
     expect(engine.isMerging()).toBe(false);
-    expect(notices[0]).toBe('Wait until the current ingest or lint finishes.');
+    expect(notices[0]).toBe('Wait until the current ingest, lint or merge finishes.');
   });
 
   it('releases the merge lock after a throw', async () => {
     const { engine, host, ui } = setup();
-    engine.createOrUpdateFile = vi.fn(async () => { throw new Error('locked'); });
+    engine.writeMergedPage = vi.fn(async () => { throw new Error('locked'); });
     await mergePageInto(host, SRC, ui(true));
     expect(engine.isMerging()).toBe(false);
   });
@@ -128,13 +132,50 @@ describe('mergePageInto', () => {
     const u = ui(true);
     await mergePageInto(host, SRC, u);
     expect(u.confirm).toHaveBeenCalledWith(expect.objectContaining({ blockedLinks: 1, blockedFiles: ['Notes/Prop.md'] }));
-    expect(engine.createOrUpdateFile).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
     expect(engine.logLintFix).not.toHaveBeenCalled();
     expect(engine.generateIndexFromEngine).not.toHaveBeenCalled();
     expect(notices).toEqual([
       'Not merged: 1 link(s) to wiki/entities/Beta cannot be rewritten safely (Notes/Prop). ' +
       'Change links in properties by hand, or wait for Obsidian to finish indexing, then merge again. Nothing was changed.',
     ]);
+  });
+
+  it('refuses to merge a sources page into a non-sources page, and the other way round (round 3, finding 3)', async () => {
+    const S = 'wiki/sources/Delta.md';
+    const one = setup({ files: { [S]: '# Delta\n' }, pages: [S, TGT] });
+    await mergePageInto(one.host, S, one.ui(true));
+    expect(one.engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(one.notices).toEqual([
+      'wiki/sources/Delta and wiki/entities/Alpha are not the same kind of page: a page in the sources folder merges only with another page there.',
+    ]);
+    const two = setup({ files: { [S]: '# Delta\n' }, pages: [SRC, S] });
+    const u = two.ui(true, S);
+    await mergePageInto(two.host, SRC, u);
+    expect(u.confirm).not.toHaveBeenCalled();
+    expect(two.notices).toHaveLength(1);
+  });
+
+  it('queues no auto-ingest for a watched note whose links the merge rewrote (round 3, finding 4)', async () => {
+    const { engine, host, ui } = setup();
+    const settings = {
+      language: 'en', autoWatchMode: 'auto', autoWatchDebounceMs: 0, watchedFolders: ['Notes'], wikiFolder: 'wiki',
+    } as unknown as LLMWikiSettings;
+    const app = { vault: { configDir: '.obsidian' } } as unknown as ConstructorParameters<typeof AutoMaintainManager>[0];
+    const mgr = new AutoMaintainManager(app, settings, {} as unknown as WikiEngine, {} as unknown as ConstructorParameters<typeof AutoMaintainManager>[3]);
+    engine.notifyExternalWrite = vi.fn((p: string) => { mgr.watchWrite(p); });
+    await mergePageInto(host, SRC, ui(true));
+    expect(engine.notifyExternalWrite).toHaveBeenCalledWith('Notes/Gamma.md');
+    const priv = mgr as unknown as { onFileChanged(f: TFile): void; pendingFiles: Map<string, TFile> };
+    priv.onFileChanged(Object.assign(new TFile(), { path: 'Notes/Gamma.md', extension: 'md', stat: { mtime: 2 } }));
+    expect(priv.pendingFiles.size).toBe(0);
+  });
+
+  it('names the error when the source could not be trashed (round 3, finding 9)', async () => {
+    const { engine, host, notices, ui } = setup();
+    engine.deleteFile = vi.fn(async () => { throw new Error('locked'); });
+    await mergePageInto(host, SRC, ui(true));
+    expect(notices).toEqual(['Merged into wiki/entities/Alpha, but wiki/entities/Beta could not be moved to the trash (locked).']);
   });
 
   it('refuses a page that is not a wiki page', async () => {

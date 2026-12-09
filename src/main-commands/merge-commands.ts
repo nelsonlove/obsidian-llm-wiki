@@ -22,9 +22,12 @@ export interface MergeEngine {
   isMerging(): boolean;
   /** Run the merge's writes holding the engine's merge lock, which ingest and lint wait for. */
   runMerge<T>(job: () => Promise<T>): Promise<T>;
+  /** Register a write made outside the write gate, so the file watcher skips it. */
+  notifyExternalWrite(path: string): void;
   getExistingWikiPages(): Promise<WikiPageRef[]>;
   tryReadFile(path: string): Promise<string | null>;
-  createOrUpdateFile(path: string, content: string): Promise<void>;
+  /** The full write gate, but not stopped by an ingest's cancel. */
+  writeMergedPage(path: string, content: string): Promise<void>;
   deleteFile(path: string): Promise<void>;
   generateIndexFromEngine(): Promise<void>;
   logLintFix(operation: string, details: string): Promise<void>;
@@ -90,15 +93,25 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
   const target = await ui.pickTarget(candidates);
   if (!target) return;
 
+  // A source page records where knowledge came from, and other pages name it
+  // in `sources:`; an entity or concept page is knowledge. One kind does not
+  // fold into the other.
+  const wikiFolder = host.settings.wikiFolder || 'wiki';
+  const isSourcePage = (path: string): boolean => path.startsWith(`${wikiFolder}/sources/`);
+  if (isSourcePage(sourcePath) !== isSourcePage(target.path)) {
+    ui.notice(fill(getText(lang, 'mergeKindMismatch'), { source: shortName(sourcePath), target: shortName(target.path) }));
+    return;
+  }
+
   const deps: ManualMergeDeps = {
     vault: host.app.vault,
     metadataCache: host.app.metadataCache,
     tryReadFile: p => engine.tryReadFile(p),
-    createOrUpdateFile: (p, c) => engine.createOrUpdateFile(p, c),
+    createOrUpdateFile: (p, c) => engine.writeMergedPage(p, c),
     deleteFile: p => engine.deleteFile(p),
+    beforeWrite: p => { engine.notifyExternalWrite(p); },
   };
   const labels = getSectionLabels(host.settings);
-  const wikiFolder = host.settings.wikiFolder || 'wiki';
 
   try {
     const plan = await planManualMerge(deps, {
@@ -110,6 +123,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
         mentionsInSource: labels.mentions_in_source,
       },
       today: localDateStamp(),
+      rewriteSourcesLinks: isSourcePage(sourcePath),
       // The engine runs this gate on the target when it writes it; running it
       // here too makes the preview show the text that will be written.
       finalize: content => applyPageGuard(content, {
