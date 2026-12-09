@@ -100,8 +100,19 @@ export function compileWikiFolderRow(row: WikiFolderRow): CompiledWikiFolderRow 
   }
   if (row.type === 'regex') {
     try {
+      // Compile the value alone first: an unbalanced `)` that would close the
+      // anchor group (`music)|(.*`) is refused here, not wrapped into a pattern
+      // that matches every folder. The whole path must then be the match.
+      new RegExp(raw.trim());
       const re = new RegExp(`^(?:${raw.trim()})$`);
-      return { ok: true, test: p => re.test(normalizeFolderPath(p)) };
+      return {
+        ok: true,
+        test: p => {
+          const path = normalizeFolderPath(p);
+          const m = re.exec(path);
+          return m !== null && m.index === 0 && m[0] === path;
+        },
+      };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
@@ -271,6 +282,29 @@ export function heldWikiRootPaths(src: WikiRootsSource): string[] {
 /** `wikiContentFolders` of `heldWikiRootPaths`. */
 export function heldWikiContentFolders(src: WikiRootsSource): string[] {
   return wikiContentFolders(heldWikiRootPaths(src));
+}
+
+/**
+ * Where a page planned before filing will be found: the home path when that
+ * page exists or no wiki folder holds it, else the first other wiki folder
+ * that already holds it. A new page is planned in the home folder; the filing
+ * step may still place it elsewhere.
+ */
+export function plannedPagePath(
+  homeFolder: string,
+  rootPaths: readonly string[],
+  sub: 'entities' | 'concepts',
+  slug: string,
+  exists: (path: string) => boolean,
+): string {
+  const home = `${homeFolder}/${sub}/${slug}.md`;
+  if (rootPaths.length <= 1 || exists(home)) return home;
+  for (const r of rootPaths) {
+    if (r === homeFolder) continue;
+    const p = `${r}/${sub}/${slug}.md`;
+    if (exists(p)) return p;
+  }
+  return home;
 }
 
 /** `wikiContentFolders` of the current settings. */

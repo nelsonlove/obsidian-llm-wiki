@@ -24,7 +24,7 @@ import { PageFactory } from './page-factory';
 import { SourceAnalysisLLMSchema, ConversationDedupStatusLLMSchema } from '../llm-sdk/output-schemas';
 import { callLlm } from '../core/llm-dispatch';
 import { localDateStamp } from '../core/format';
-import { wikiRelPath } from '../core/wiki-roots';
+import { heldWikiRootPaths, plannedPagePath, wikiRelPath } from '../core/wiki-roots';
 
 export interface ConversationOrchestration {
   ensureWikiStructure: () => Promise<void>;
@@ -249,11 +249,16 @@ CRITICAL RULES:
 
     // Build planned paths before summary so the LLM can reference them
     const convPlannedPaths: string[] = [summaryPath];
+    // An existing page in another wiki folder is linked where it is
+    // (`core/wiki-roots.ts`); a new page is planned in the home folder.
+    const roots = heldWikiRootPaths(this.ctx);
+    const vault = (this.ctx.app as { vault?: { getAbstractFileByPath?: (p: string) => unknown } }).vault;
+    const exists = (p: string) => vault?.getAbstractFileByPath?.(p) != null;
     for (const entity of parsed.entities) {
-      convPlannedPaths.push(`${this.ctx.settings.wikiFolder}/entities/${slugify(entity.name, preserveCase)}.md`);
+      convPlannedPaths.push(plannedPagePath(this.ctx.settings.wikiFolder, roots, 'entities', slugify(entity.name, preserveCase), exists));
     }
     for (const concept of parsed.concepts) {
-      convPlannedPaths.push(`${this.ctx.settings.wikiFolder}/concepts/${slugify(concept.name, preserveCase)}.md`);
+      convPlannedPaths.push(plannedPagePath(this.ctx.settings.wikiFolder, roots, 'concepts', slugify(concept.name, preserveCase), exists));
     }
 
     const createdPagesList = convPlannedPaths.length > 0

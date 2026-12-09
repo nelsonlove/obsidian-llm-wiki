@@ -35,7 +35,7 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
-import { getWikiRoots, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot } from '../core/wiki-roots';
+import { getWikiRoots, plannedPagePath, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot } from '../core/wiki-roots';
 import { createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
@@ -2219,12 +2219,14 @@ export class WikiEngine {
 
     const plannedPaths: string[] = [];
     const preserveCase = this.settings.slugCase === 'preserve';
-    for (const entity of analysis.entities) {
-      plannedPaths.push(normalizePath(`${this.settings.wikiFolder}/entities/${slugify(entity.name, preserveCase)}.md`));
-    }
-    for (const concept of analysis.concepts) {
-      plannedPaths.push(normalizePath(`${this.settings.wikiFolder}/concepts/${slugify(concept.name, preserveCase)}.md`));
-    }
+    // An existing page in another wiki folder is linked where it is
+    // (`core/wiki-roots.ts`); a new page is planned in the home folder.
+    const roots = this.getWikiRootPaths();
+    const exists = (p: string) => this.app.vault.getAbstractFileByPath(normalizePath(p)) !== null;
+    const plan = (sub: 'entities' | 'concepts', name: string) =>
+      normalizePath(plannedPagePath(this.settings.wikiFolder, roots, sub, slugify(name, preserveCase), exists));
+    for (const entity of analysis.entities) plannedPaths.push(plan('entities', entity.name));
+    for (const concept of analysis.concepts) plannedPaths.push(plan('concepts', concept.name));
     // S135: stub pages will exist too — planned like any page, so links
     // the summary makes to their names land on the canonical path.
     for (const stub of stubPlan) {

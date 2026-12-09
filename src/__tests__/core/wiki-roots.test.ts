@@ -11,6 +11,7 @@ import {
   wikiRelPath,
   claimingRow,
   rowMatchPreview,
+  plannedPagePath,
 } from '../../core/wiki-roots';
 import type { WikiFolderRow } from '../../types';
 
@@ -264,5 +265,37 @@ describe('rowMatchPreview', () => {
   it('does not count folders an earlier row already took', () => {
     const p = rowMatchPreview('wiki', [row('folder', 'topics/a'), row('glob', 'topics/*')], 1, ['topics/a', 'topics/b']);
     expect(p).toEqual({ ok: true, count: 1, sample: ['topics/b'] });
+  });
+});
+
+// Review of PR #2, round 3, finding 6: a regex row cannot break out of the
+// whole-path anchor.
+describe('regex rows stay anchored', () => {
+  it('rejects a value that closes the anchor group', () => {
+    expect(compileWikiFolderRow(row('regex', 'music)|(.*')).ok).toBe(false);
+  });
+  it('an alternation matches whole paths only', () => {
+    const c = compileWikiFolderRow(row('regex', 'topics/a|topics/b'));
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    expect(c.test('topics/a')).toBe(true);
+    expect(c.test('topics/b')).toBe(true);
+    expect(c.test('topics/abc')).toBe(false);
+    expect(c.test('x/topics/b')).toBe(false);
+  });
+});
+
+// Round 3 sweep: the summary page links each planned page where it will be
+// found: an existing page in another wiki folder is linked there.
+describe('plannedPagePath', () => {
+  const exists = (p: string) => p === 'topics/music/entities/Bass.md';
+  it('keeps the home path for a new page', () => {
+    expect(plannedPagePath('wiki', ['wiki', 'topics/music'], 'entities', 'Drum', exists)).toBe('wiki/entities/Drum.md');
+  });
+  it('uses the page in another wiki folder when only it exists', () => {
+    expect(plannedPagePath('wiki', ['wiki', 'topics/music'], 'entities', 'Bass', exists)).toBe('topics/music/entities/Bass.md');
+  });
+  it('the home page wins when both exist', () => {
+    expect(plannedPagePath('wiki', ['wiki', 'topics/music'], 'entities', 'Bass', () => true)).toBe('wiki/entities/Bass.md');
   });
 });
