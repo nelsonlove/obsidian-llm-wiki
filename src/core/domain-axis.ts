@@ -21,6 +21,7 @@
 import type { App } from 'obsidian';
 import type { CandidateCoverage, LLMWikiSettings } from '../types';
 import { isInFolderScope } from './folder-scope';
+import { getWikiRootPaths } from './wiki-roots';
 
 /** The three observations the extraction may report per candidate (types.ts). */
 export const COVERAGE_VALUES: ReadonlySet<string> = new Set<CandidateCoverage>(['defined', 'discussed', 'named']);
@@ -119,10 +120,20 @@ export function collectDomainVocabulary(app: App, watchedFolders: readonly strin
  * under `wiki/schema/` and then stood on 102 pages. `sources/` is included
  * since the summary page passes the same gate as the other two types.
  */
-export function collectWikiVocabulary(app: App, wikiFolder: string): string[] {
+export function collectWikiVocabulary(
+  app: App,
+  wikiFolder: string,
+  /** The other wiki folders (`core/wiki-roots.ts`). Their entities/ and
+   *  concepts/ hold wiki pages too, and a tag corrected by hand there must
+   *  reach the offer, or the next write of that page strips it. */
+  otherRoots: readonly string[] = [],
+): string[] {
   const seen = new Map<string, string>();
   const root = wikiFolder.replace(/\/+$/, '');
-  const pageFolders = ['entities', 'concepts', 'sources'].map(f => `${root}/${f}`);
+  const pageFolders = [
+    ...['entities', 'concepts', 'sources'].map(f => `${root}/${f}`),
+    ...otherRoots.flatMap(r => [`${r}/entities`, `${r}/concepts`]),
+  ];
   for (const f of app.vault.getMarkdownFiles()) {
     if (!pageFolders.some(p => isInFolderScope(f.path, p, false))) continue;
     const raw = (app.metadataCache.getFileCache(f)?.frontmatter as { tags?: unknown } | undefined)?.tags;
@@ -146,11 +157,13 @@ export function collectWikiVocabulary(app: App, wikiFolder: string): string[] {
  */
 export function collectActiveVocabulary(
   app: App,
-  settings: Pick<LLMWikiSettings, 'watchedFolders' | 'wikiFolder'>,
+  settings: Pick<LLMWikiSettings, 'watchedFolders' | 'wikiFolder' | 'wikiFolderRows'>,
 ): string[] {
   const seen = new Map<string, string>();
   for (const v of collectDomainVocabulary(app, settings.watchedFolders)) seen.set(fold(v), v);
-  for (const v of collectWikiVocabulary(app, settings.wikiFolder)) {
+  // With no rows this is the home folder alone, and no folder list is read.
+  const otherRoots = getWikiRootPaths(app, settings).slice(1);
+  for (const v of collectWikiVocabulary(app, settings.wikiFolder, otherRoots)) {
     const k = fold(v);
     if (!seen.has(k)) seen.set(k, v);
   }

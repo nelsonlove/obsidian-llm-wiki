@@ -185,6 +185,27 @@ describe('domain-axis — collectWikiVocabulary / collectActiveVocabulary (S138)
     expect(collectActiveVocabulary(app, { watchedFolders: [], wikiFolder: 'wiki' }))
       .toEqual(['Sorte/Vitalparameter']);
   });
+
+  // One wiki across several folders (`core/wiki-roots.ts`): a tag corrected by
+  // hand on a page in another wiki folder is in the offer too. Without it the
+  // next write of that page strips the tag as a value the offer does not hold.
+  // The rest of that folder is the user's own notes and mints nothing.
+  it('harvests the entities/ and concepts/ pages of every other wiki folder', () => {
+    const app = fakeApp({
+      'wiki/entities/X.md': ['Sorte/Vitalparameter'],
+      'topics/music/entities/Y.md': ['Thema/Rhythmus'],
+      'topics/music/concepts/Z.md': ['Thema/Harmonie'],
+      'topics/music/rehearsal.md': ['Thema/Probe'],
+      'topics/music/sources/S.md': ['Thema/Fremd'],
+    });
+    expect(collectWikiVocabulary(app, 'wiki', ['topics/music']))
+      .toEqual(['Sorte/Vitalparameter', 'Thema/Rhythmus', 'Thema/Harmonie']);
+    const rows = [{ id: 'r1', type: 'folder' as const, value: 'topics/music' }];
+    expect(collectActiveVocabulary(app, { watchedFolders: [], wikiFolder: 'wiki', wikiFolderRows: rows }))
+      .toEqual(['Sorte/Vitalparameter', 'Thema/Harmonie', 'Thema/Rhythmus']);
+    expect(collectActiveVocabulary(app, { watchedFolders: [], wikiFolder: 'wiki' }))
+      .toEqual(['Sorte/Vitalparameter']);
+  });
 });
 
 describe('domain-axis — buildDomainContext', () => {
