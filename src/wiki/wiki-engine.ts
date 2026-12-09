@@ -733,9 +733,10 @@ export class WikiEngine {
     const run = this.coCitationRun;
     if (!run) return;
     if (!this.isInWikiContentFolder(path, this.settings.wikiFolder)) return;
-    const prefix = this.settings.wikiFolder + '/';
-    if (!path.startsWith(prefix) || !path.endsWith('.md')) return;
-    const rel = path.slice(prefix.length).replace(/\.md$/, '');
+    if (!path.endsWith('.md')) return;
+    // The link form: home-relative for a home page, the full vault path for
+    // a page in another wiki folder (`core/wiki-roots.ts`).
+    const rel = wikiRelPath(path, this.settings.wikiFolder);
     run.paths.add(rel);
     addCoCitationPage(run.graph, rel, edgesForPage(content, rel, run.paths, this.settings.wikiFolder));
   }

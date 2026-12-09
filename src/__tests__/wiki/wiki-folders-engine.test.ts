@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { createWikiEngineHarness } from '../__support__/wiki-engine-harness';
+import { buildCoCitationGraph } from '../../core/co-citation';
 
 const page = (title: string, summary: string) =>
   `---\ntype: entity\naliases: []\n---\n# ${title}\n\n${summary}\n`;
@@ -53,5 +54,22 @@ describe('wiki folders through the engine', () => {
       'wiki/concepts/theta.md',
       'wiki/entities/alpha.md',
     ]);
+  });
+
+  // Review of PR #2, finding 9: a page written in another wiki folder during a
+  // run joins the run's co-citation graph, keyed by its link form.
+  it('a page written in another wiki folder joins the co-citation run', () => {
+    const h = createWikiEngineHarness({
+      files: baseFiles,
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    });
+    const engine = h.engine as unknown as {
+      coCitationRun: { key: object; graph: ReturnType<typeof buildCoCitationGraph>; paths: Set<string> } | null;
+      recordCoCitationWrite(path: string, content: string): void;
+    };
+    engine.coCitationRun = { key: {}, graph: buildCoCitationGraph({ edges: new Map() } as never), paths: new Set() };
+    engine.recordCoCitationWrite('topics/music/entities/delta.md', page('Delta', 'See [[entities/alpha]].'));
+    engine.recordCoCitationWrite('topics/music/rehearsal notes.md', 'A user note.');
+    expect([...engine.coCitationRun.paths]).toEqual(['topics/music/entities/delta']);
   });
 });
