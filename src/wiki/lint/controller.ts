@@ -253,6 +253,8 @@ function buildFixAllCallback(deps: FixAllDeps): () => void {
       // never appeared, so the user had no way to cancel a long-running batch.
       // Fix: wrap the entire IIFE in a single lint-operation lifecycle so the
       // status bar stays visible throughout all 6 phases.
+      // Fork: let a manual merge that is writing finish first.
+      await ctx.wikiEngine.waitForMerge();
       const signal = ctx.wikiEngine.startLintOperation();
       try {
       const allResults: string[] = [];
@@ -393,6 +395,8 @@ type FixPhaseBody = (signal: AbortSignal | undefined) => Promise<void>;
  * original block, unchanged.
  */
 async function runFixPhaseOp(ctx: LintContext, fn: FixPhaseBody): Promise<void> {
+  // Fork: let a manual merge that is writing finish first.
+  await ctx.wikiEngine.waitForMerge();
   const signal = ctx.wikiEngine.startLintOperation();
   try {
     await fn(signal);

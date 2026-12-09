@@ -57,6 +57,7 @@ import { selectDomains } from '../core/domain-axis'; // domain axis stages 3-5 (
 import { activeVocabulary, activeVocabularyLists, domainVocabulary as domainVocabularyOf } from '../core/vocabulary';
 import { getSourceLanguage, isCrossLanguage } from '../core/source-language';
 import { cleanMarkdownResponse } from '../core/markdown';
+import { MergeLock } from '../core/merge-lock';
 import { stampSourcePageHead } from './source-page-head';
 import { injectMentionsSection } from '../core/mentions-injector';
 import { injectEmbeddedImageEvidenceSection } from '../core/embedded-image-evidence';
@@ -496,6 +497,22 @@ export class WikiEngine {
 
   isLintRunning(): boolean {
     return this.lintAbortController !== null;
+  }
+
+  /** Fork: the lock a manual merge holds while it writes. */
+  private readonly mergeLock = new MergeLock();
+
+  isMerging(): boolean {
+    return this.mergeLock.isHeld();
+  }
+
+  runMerge<T>(job: () => Promise<T>): Promise<T> {
+    return this.mergeLock.run(job);
+  }
+
+  /** Resolves when no manual merge is writing. Ingest and lint wait on it before they start. */
+  waitForMerge(): Promise<void> {
+    return this.mergeLock.whenFree();
   }
 
   endLintOperation(): void {
@@ -1180,6 +1197,12 @@ export class WikiEngine {
     if (opts?.contentOverride !== undefined) {
       console.debug('Content override length:', opts.contentOverride.length);
     }
+
+    // Fork: a manual merge writing now would race this ingest's writes. It
+    // takes well under a second, so wait for it, before the cancel controller
+    // below is set up. Only when one holds the lock: callers read
+    // `isIngesting()` right after the call, before its first await.
+    if (this.isMerging()) await this.waitForMerge();
 
     // v1.25.0 PR3 follow-up #7 + #8 (Bug C + D, e2e 2026-07-17): cancellation
     // setup + status bar entry MUST happen BEFORE the PDF early-return at

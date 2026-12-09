@@ -76,6 +76,8 @@ export const queryLintCommands = {
 
   async lintWiki(this: QueryLintHost, trigger: 'auto' | 'manual' = 'manual'): Promise<void> {
     if (!this.requireLLMReady()) return;
+    // Fork: let a manual merge that is writing finish first.
+    await this.wikiEngine.waitForMerge();
     const signal = this.wikiEngine.startLintOperation();
     try {
       await runLintWiki({

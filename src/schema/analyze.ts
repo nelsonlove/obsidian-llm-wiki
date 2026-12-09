@@ -22,6 +22,8 @@ export interface SchemaAnalyzeCtx {
   wikiEngine: {
     startLintOperation(): { aborted: boolean };
     endLintOperation(): void;
+    /** Fork: resolves when no manual merge is writing. */
+    waitForMerge?(): Promise<void>;
   };
   schemaManager: {
     suggestSchemaUpdate(context: string): Promise<unknown>;
@@ -51,6 +53,7 @@ export async function runSchemaAnalyze(ctx: SchemaAnalyzeCtx): Promise<void> {
     return;
   }
 
+  await ctx.wikiEngine.waitForMerge?.();
   const signal = ctx.wikiEngine.startLintOperation();
   // v1.22.0 #97: persistent notice while the LLM thinks — the call
   // can take 5-30s on a thinking-capable model and the user has no
