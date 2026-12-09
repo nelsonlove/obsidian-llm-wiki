@@ -347,8 +347,14 @@ describe('review round 10', () => {
     expect(countTo(FROM, "See [b](Beta.md \"a (t)\"), [o](Other's.md) and [e]().")).toBe(1);
   });
 
-  it('counts a markdown link whose destination cannot be parsed as blocking (item 3)', () => {
-    expect(countTo(OLD, 'See [see](Source (old) and more).')).toBe(1);
-    expect(countTo(OLD, 'See [see](<Source (old).md).')).toBe(1);
+  it('counts an unparseable markdown destination only when its text could name the page (item 3, last fixes 2)', () => {
+    const PAGE = 'wiki/entities/Source page.md';
+    const fake = createFakeLinkVault({ [FROM]: '# Beta\n', [TO]: '# Alpha\n', [PAGE]: '# Page\n' });
+    const n = (dest: string, text: string): number => countTextLinksTo(fake.metadataCache, text, TO, dest);
+    expect(n(PAGE, 'See [x](Source page.md).')).toBe(1);
+    expect(n(PAGE, 'See [x](source page#Part).')).toBe(1);
+    expect(n(FROM, 'See [x](Beta.md and more).')).toBe(1);
+    expect(n(PAGE, 'See [paper](https://example.org/my paper.pdf).')).toBe(0);
+    expect(n(FROM, 'See [paper](https://example.org/my paper.pdf).')).toBe(0);
   });
 });

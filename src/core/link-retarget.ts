@@ -416,31 +416,54 @@ export function countTextLinksTo(
   for (const m of plain.matchAll(/!?\[\[([^\]\n]+?)\]\]/g)) {
     if (resolves(m[1].split(/\\?\|/)[0].split('#')[0].trim())) count++;
   }
-  for (const dest of markdownDestinations(plain)) {
-    // A destination that does not parse could point anywhere: it blocks.
-    if (dest === null || resolves(markdownLinkpath(dest))) count++;
+  for (const { dest, raw } of markdownDestinations(plain)) {
+    if (dest !== null ? resolves(markdownLinkpath(dest)) : couldName(raw, resolves, destPath)) count++;
   }
   return count;
+}
+
+/**
+ * True when the raw text of a destination that does not parse could name
+ * `destPath`, so it blocks: its first word resolves to it, or the whole text
+ * has its basename (each decoded, without `<>`, `#…` and `.md`). Any other
+ * one, such as a URL with a space, is not a link Obsidian follows to the page.
+ */
+function couldName(raw: string, resolves: (linkpath: string) => boolean, destPath: string): boolean {
+  const clean = (s: string): string => {
+    let p = s.replace(/^</, '').replace(/>$/, '').split('#')[0];
+    try {
+      p = decodeURI(p);
+    } catch {
+      // Keep it as written.
+    }
+    return p.replace(/\.md$/i, '').trim();
+  };
+  const first = clean(raw.trim().split(/\s+/)[0] ?? '');
+  if (first && !/^[a-z][a-z0-9+.-]*:/i.test(first) && resolves(first)) return true;
+  const base = (p: string): string => (p.split('/').pop() ?? p).toLowerCase();
+  return base(clean(raw)) === base(destPath.replace(/\.md$/i, ''));
 }
 
 /**
  * The destinations of the markdown links in `text`, each the whole text
  * between `](` and its closing `)`: a `<…>` part is read whole, and a bare
  * one with balanced parentheses, so `[a](<Page (old).md>)` is one link to
- * `Page (old).md`. Null for a link whose destination does not parse.
+ * `Page (old).md`. `dest` is null for a link whose destination does not
+ * parse; `raw` is its text then (to the end of the line when no `)` closes it).
  */
-function markdownDestinations(text: string): Array<string | null> {
-  const out: Array<string | null> = [];
+function markdownDestinations(text: string): Array<{ dest: string | null; raw: string }> {
+  const out: Array<{ dest: string | null; raw: string }> = [];
   const open = /!?\[[^\]\n]*\]\(/g;
   for (let m = open.exec(text); m; m = open.exec(text)) {
     const start = m.index + m[0].length;
     const end = destinationEnd(text, start);
     if (end < 0) {
-      out.push(null);
+      const eol = text.indexOf('\n', start);
+      out.push({ dest: null, raw: text.slice(start, eol < 0 ? text.length : eol) });
       continue;
     }
     const inner = text.slice(start, end).trim();
-    out.push(inner === '' || MD_DEST_RE.test(inner) ? inner : null);
+    out.push({ dest: inner === '' || MD_DEST_RE.test(inner) ? inner : null, raw: inner });
     open.lastIndex = end + 1;
   }
   return out;
