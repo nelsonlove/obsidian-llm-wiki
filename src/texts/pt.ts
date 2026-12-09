@@ -658,7 +658,7 @@ export const PT_TEXTS = {
     mergeSourceNotDeleted: 'Mesclada em {target}, mas {source} não pôde ser movida para a lixeira ({error}).',
     mergeFailed: 'Falha ao mesclar: {error}',
     mergeBusy: 'Aguarde o fim da ingestão, da verificação ou da mesclagem em andamento.',
-    mergeKindMismatch: '{source} e {target} não são o mesmo tipo de página: uma página da pasta de fontes só se mescla com outra página dessa pasta.',
+    mergeSourcesPage: '{page} está na pasta de fontes. Uma página de fonte registra de onde veio o conhecimento, por isso não é mesclada.',
     mergeNoTargets: 'Não há outra página do wiki na qual mesclar.',
     mergeNotWikiPage: 'Esta página não é uma página do wiki, então não pode ser mesclada.',
     mergePartialFailure: 'Mesclada em {target}, mas uma etapa posterior falhou ({error}), então {source} foi mantida.',

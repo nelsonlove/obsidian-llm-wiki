@@ -587,7 +587,7 @@ export const ZH_TEXTS = {
     mergeSourceNotDeleted: '已合并到 {target}，但无法将 {source} 移到回收站（{error}）。',
     mergeFailed: '合并失败：{error}',
     mergeBusy: '请等待当前的摄入、检查或合并完成。',
-    mergeKindMismatch: '{source} 与 {target} 不是同一类页面：来源文件夹中的页面只能与该文件夹中的其他页面合并。',
+    mergeSourcesPage: '{page} 位于来源文件夹。来源页面记录知识的出处，因此不会被合并。',
     mergeNoTargets: '没有其他可合并到的 Wiki 页面。',
     mergeNotWikiPage: '此页面不是 Wiki 页面，无法合并。',
     mergePartialFailure: '已合并到 {target}，但后续步骤失败（{error}），因此保留了 {source}。',

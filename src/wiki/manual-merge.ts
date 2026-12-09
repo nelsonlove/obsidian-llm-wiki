@@ -37,10 +37,6 @@ import {
   countFrontmatterLinksTo,
   countTextLinksTo,
   chooseLinkpath,
-  planSourcesRetarget,
-  applySourcesEdits,
-  applySourcesEditsToText,
-  type SourcesEdit,
   type ReferenceEdit,
   type RebuildSpec,
   type HeadingRetargetOptions,
@@ -63,7 +59,12 @@ export interface ManualMergeDeps extends RetargetDeps {
   isIndexed?(file: RetargetFile): boolean;
   /** Reads any file by path, a canvas included. */
   tryReadFile(path: string): Promise<string | null>;
-  createOrUpdateFile(path: string, content: string): Promise<void>;
+  /**
+   * Write `content` only if the file still holds `expected`, checked inside
+   * the write itself; otherwise reject and change nothing. The merge's write
+   * is not stopped by an ingest's cancel.
+   */
+  createOrUpdateFile(path: string, content: string, expected: string): Promise<void>;
   deleteFile(path: string): Promise<void>;
   /**
    * Called with each other note whose links the merge rewrites, before any of
@@ -98,10 +99,11 @@ export interface ManualMergeInput {
    */
   finalize?: (content: string) => string;
   /**
-   * Both pages are source pages: `sources:` entries in other notes that name
-   * the source are rewritten to name the target, so the provenance survives.
+   * The wiki folder. A note outside it may be an ingested source note, whose
+   * drift check reads link-reduced text (#677), so its rewritten wikilinks
+   * keep that text. Unset: every note is treated as inside.
    */
-  rewriteSourcesLinks?: boolean;
+  wikiFolder?: string;
 }
 
 /** A source frontmatter value the target's value replaced. */
@@ -127,8 +129,6 @@ export interface ManualMergePlan {
   linkCount: number;
   /** Link edits planned for other files. */
   linkEdits: FileEdit[];
-  /** `sources:` entries planned for other files, when two source pages merge. */
-  sourcesEdits: SourcesEdit[];
   /**
    * Links that cannot be rewritten: in-memory edits that missed, a page with
    * no cache, an unparseable form, a link to the source left in the merged text.
@@ -145,7 +145,6 @@ export interface ManualMergePlan {
   blockedFiles: string[];
   /** The options the link edits were planned with; apply plans again with them. */
   retarget: HeadingRetargetOptions;
-  rewriteSourcesLinks: boolean;
   /** The contents the plan was built from; apply refuses when either changed. */
   sourceOriginal: string;
   targetOriginal: string;
@@ -277,12 +276,7 @@ export async function planManualMerge(
     keyOfSource: (item, kind) => keyOf(item, kind, sourcePath),
   });
 
-  // Frontmatter. A `sources:` entry that names either page would be a link to
-  // the trashed source or to the merged page itself, so it is dropped.
-  const fm = unionFrontmatter(
-    targetEdited.text, sourceEdited.text, sourceTitle, titleOf(targetPath), today,
-    entryNamesEither(deps, sourcePath, targetPath)
-  );
+  const fm = unionFrontmatter(targetEdited.text, sourceEdited.text, sourceTitle, titleOf(targetPath), today);
 
   const assembled = `${fm.block}\n\n${body}`;
   const mergedContent = input.finalize ? input.finalize(assembled) : assembled;
@@ -291,17 +285,18 @@ export async function planManualMerge(
   // did not know, one an edit missed) would go dead with the trash.
   const inMerged = countTextLinksTo(deps.metadataCache, mergedContent, targetPath, sourcePath);
 
-  const retarget: HeadingRetargetOptions = { section: sectionName, sourceTitle, skipPaths: new Set([targetPath]), mapSubpath };
-  const rewriteSourcesLinks = input.rewriteSourcesLinks === true;
-  const other = planOtherFiles(deps, sourcePath, targetPath, retarget, rewriteSourcesLinks);
-  const { linkEdits, sourcesEdits, otherFiles, propertyLinks, blockedFiles } = other;
+  const wiki = input.wikiFolder;
+  const keepReducedText = wiki === undefined ? undefined : (p: string): boolean => !p.startsWith(`${wiki}/`);
+  const retarget: HeadingRetargetOptions = { section: sectionName, sourceTitle, skipPaths: new Set([targetPath]), mapSubpath, keepReducedText };
+  const other = planOtherFiles(deps, sourcePath, targetPath, retarget);
+  const { linkEdits, otherFiles, propertyLinks, blockedFiles } = other;
   // `propertyLinks` already counts the target's own property links to the source.
   const leftInMerged = Math.max(0, inMerged - (propertyLinks.byFile.get(targetPath) ?? 0));
   // A missed edit stays in the merged text, so it is counted once.
   const internalStale = Math.max(targetEdited.stale + sourceEdited.stale, leftInMerged) + other.unhandled;
   if (targetEdited.stale > 0 || leftInMerged > 0) blockedFiles.add(targetPath);
   if (sourceEdited.stale > 0) blockedFiles.add(sourcePath);
-  const outside = await linksOutsideTheCache(deps, sourcePath, targetPath, sourcesEdits);
+  const outside = await linksOutsideTheCache(deps, sourcePath, targetPath);
   for (const f of outside.files) blockedFiles.add(f);
 
   return {
@@ -315,12 +310,10 @@ export async function planManualMerge(
     filesToChange: [targetPath, ...otherFiles],
     linkCount: linkEdits.length,
     linkEdits,
-    sourcesEdits,
     internalStale,
     blockedLinks: internalStale + propertyLinks.count + outside.count,
     blockedFiles: [...blockedFiles].sort(),
     retarget,
-    rewriteSourcesLinks,
     sourceOriginal,
     targetOriginal,
   };
@@ -405,39 +398,22 @@ function planOtherFiles(
   deps: ManualMergeDeps,
   sourcePath: string,
   targetPath: string,
-  retarget: HeadingRetargetOptions,
-  rewriteSourcesLinks: boolean
+  retarget: HeadingRetargetOptions
 ): {
   linkEdits: FileEdit[];
-  sourcesEdits: SourcesEdit[];
   otherFiles: string[];
   unhandled: number;
   propertyLinks: { count: number; files: string[]; byFile: Map<string, number> };
   blockedFiles: Set<string>;
 } {
   const body = planHeadingRetarget(deps, sourcePath, targetPath, retarget);
-  const sources = rewriteSourcesLinks
-    ? planSourcesRetarget(deps, sourcePath, targetPath, retarget.skipPaths)
-    : { edits: [], unhandled: 0, unhandledFiles: [] };
   const propertyLinks = countFrontmatterLinksTo(deps, sourcePath);
   return {
     linkEdits: body.edits,
-    sourcesEdits: sources.edits,
-    otherFiles: [...new Set([...body.edits, ...sources.edits].map(e => e.file.path))].sort(),
-    unhandled: body.unhandled + sources.unhandled,
+    otherFiles: [...new Set(body.edits.map(e => e.file.path))].sort(),
+    unhandled: body.unhandled,
     propertyLinks,
-    blockedFiles: new Set([...body.unhandledFiles, ...sources.unhandledFiles, ...propertyLinks.files]),
-  };
-}
-
-/** A test for "this `sources:` entry links to the source or the target page". */
-function entryNamesEither(deps: ManualMergeDeps, sourcePath: string, targetPath: string): (entry: string) => boolean {
-  return entry => {
-    const m = /^\[\[([^\]|#]+)/.exec(entry.trim());
-    if (!m) return false;
-    const dest = deps.metadataCache.getFirstLinkpathDest(m[1].trim(), targetPath)?.path
-      ?? deps.metadataCache.getFirstLinkpathDest(m[1].trim(), sourcePath)?.path;
-    return dest === sourcePath || dest === targetPath;
+    blockedFiles: new Set([...body.unhandledFiles, ...propertyLinks.files]),
   };
 }
 
@@ -450,25 +426,17 @@ function entryNamesEither(deps: ManualMergeDeps, sourcePath: string, targetPath:
  *   yet: its text is read, and a link to the source in it blocks the merge
  *   until Obsidian catches up. The source and the target themselves must be
  *   indexed.
- * - in `sources:`: an entry the cache reports but the text step cannot
- *   rewrite in the file as it is now (a form it does not know). The cache
- *   gives these entries no offsets, so the text is the check.
  */
 async function linksOutsideTheCache(
   deps: ManualMergeDeps,
   sourcePath: string,
-  targetPath: string,
-  sourcesEdits: readonly SourcesEdit[]
+  targetPath: string
 ): Promise<{ count: number; files: string[] }> {
   let count = 0;
   const files = new Set<string>();
   const add = (path: string, n: number): void => {
     if (n > 0) { count += n; files.add(path); }
   };
-  for (const [path, edits] of groupByFile(sourcesEdits)) {
-    const text = await deps.tryReadFile(path);
-    add(path, text === null ? edits.length : applySourcesEditsToText(text, edits).stale);
-  }
   for (const file of deps.vault.getFiles?.() ?? []) {
     if (!/\.canvas$/i.test(file.path)) continue;
     const text = await deps.tryReadFile(file.path);
@@ -624,7 +592,6 @@ function relocatedLinks(
 const toLf = (text: string): string => text.replace(/\r\n/g, '\n');
 
 const linkKey = (e: FileEdit): string => `${e.file.path}\u0000${e.edit.original}\u0000${e.edit.replacement}`;
-const sourcesKey = (e: SourcesEdit): string => `${e.file.path}\u0000${e.original}\u0000${e.replacement}`;
 
 /**
  * Pair fresh edits with planned ones by key, as multisets. `matched` holds the
@@ -657,12 +624,6 @@ function pairEdits<E extends { file: { path: string } }>(
   return { matched, unpaired, unpairedFiles: files };
 }
 
-function groupByFile(edits: readonly SourcesEdit[]): Map<string, SourcesEdit[]> {
-  const out = new Map<string, SourcesEdit[]>();
-  for (const e of edits) out.set(e.file.path, [...(out.get(e.file.path) ?? []), e]);
-  return out;
-}
-
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 // ── Apply ───────────────────────────────────────────────────────────
@@ -688,24 +649,19 @@ export async function applyManualMerge(
   const changedFiles = new Set<string>();
   const fresh = planHeadingRetarget(deps, plan.sourcePath, plan.targetPath, plan.retarget);
   const links = pairEdits(plan.linkEdits, fresh.edits, linkKey);
-  const freshSources = plan.rewriteSourcesLinks
-    ? planSourcesRetarget(deps, plan.sourcePath, plan.targetPath, plan.retarget.skipPaths)
-    : { edits: [], unhandled: 0, unhandledFiles: [] };
-  const sources = pairEdits(plan.sourcesEdits, freshSources.edits, sourcesKey);
-  for (const f of [...fresh.unhandledFiles, ...freshSources.unhandledFiles]) blockedFiles.add(f);
-  for (const f of [...links.unpairedFiles, ...sources.unpairedFiles]) changedFiles.add(f);
+  for (const f of fresh.unhandledFiles) blockedFiles.add(f);
+  for (const f of links.unpairedFiles) changedFiles.add(f);
   const propertyLinks = countFrontmatterLinksTo(deps, plan.sourcePath);
   for (const f of propertyLinks.files) blockedFiles.add(f);
-  // Also checks, on the text, that each `sources:` entry can be rewritten.
-  const outside = await linksOutsideTheCache(deps, plan.sourcePath, plan.targetPath, sources.matched);
+  const outside = await linksOutsideTheCache(deps, plan.sourcePath, plan.targetPath);
   for (const f of outside.files) blockedFiles.add(f);
 
   // #825: a link that cannot be rewritten would go dead with the source, so
   // the source would be kept. Known now, before any write: refuse, rather
   // than write the target and leave the text on both pages. A link that only
   // changed since the preview needs a new preview, not a fix: its own reason.
-  const blocked = plan.internalStale + propertyLinks.count + outside.count + fresh.unhandled + freshSources.unhandled;
-  const changed = links.unpaired + sources.unpaired;
+  const blocked = plan.internalStale + propertyLinks.count + outside.count + fresh.unhandled;
+  const changed = links.unpaired;
   if (blocked + changed > 0) {
     const reason = blocked > 0 ? 'blocked' : 'changed';
     const files = reason === 'blocked' ? new Set([...blockedFiles, ...changedFiles]) : changedFiles;
@@ -717,30 +673,28 @@ export async function applyManualMerge(
 
   // The other notes about to change are the merge's own writes: tell the host
   // first, so a watcher does not take them for edits to ingest.
-  for (const path of new Set([...links.matched, ...sources.matched].map(e => e.file.path))) deps.beforeWrite?.(path);
+  for (const path of new Set(links.matched.map(e => e.file.path))) deps.beforeWrite?.(path);
 
   // Nothing is written before this line, so a throw here is a plain failure.
-  await deps.createOrUpdateFile(plan.targetPath, plan.mergedContent);
+  // The write itself checks that the target still holds the previewed text,
+  // so an edit made since the check above is refused, not overwritten.
+  await deps.createOrUpdateFile(plan.targetPath, plan.mergedContent, plan.targetOriginal);
 
   // From here on the target is written. A throw must not read as "nothing
   // happened": it becomes a result with the counts so far, so the caller
   // still logs and re-indexes. The edits never reached count as stale.
   const body = await applyRetargetEdits(deps, links.matched);
-  const props = body.error === undefined
-    ? await applySourcesEdits(deps, sources.matched)
-    : { filesChanged: 0, linksRewritten: 0, stale: 0, notReached: sources.matched.length };
-  const error = body.error ?? props.error;
-  const stale = body.stale + (body.notReached ?? 0) + props.stale + (props.notReached ?? 0);
-  const base = {
-    filesChanged: body.filesChanged + props.filesChanged,
-    linksRewritten: body.linksRewritten + props.linksRewritten,
-    stale,
-  };
-  if (error !== undefined) return { status: 'source-kept', ...base, error };
+  const stale = body.stale + (body.notReached ?? 0);
+  const base = { filesChanged: body.filesChanged, linksRewritten: body.linksRewritten, stale };
+  if (body.error !== undefined) return { status: 'source-kept', ...base, error: body.error };
 
   // #825: an edit that went stale between the re-plan and the write.
   if (stale > 0) return { status: 'source-kept', ...base };
 
+  // An edit to the source since the preview is not in the target: keep the page.
+  if ((await deps.tryReadFile(plan.sourcePath)) !== plan.sourceOriginal) {
+    return { status: 'source-not-deleted', ...base, error: 'it changed after the preview' };
+  }
   try {
     await deps.deleteFile(plan.sourcePath);
   } catch (err) {
@@ -1138,9 +1092,7 @@ function unionFrontmatter(
   sourceContent: string,
   sourceTitle: string,
   targetTitle: string,
-  today: string,
-  /** A `sources:` entry to leave out: one that names either of the two pages. */
-  namesAPage: (entry: string) => boolean = () => false
+  today: string
 ): { block: string; dropped: DroppedFrontmatterValue[] } {
   // Each top-level key is parsed from its own lines only. A whole-block parse
   // also reads indented lines as keys, so a nested `type:` or `created:` under
@@ -1156,8 +1108,7 @@ function unionFrontmatter(
   const excluded = new Set([norm(targetTitle), ...(typeof t.title === 'string' ? [norm(t.title)] : [])]);
   const aliases = dedupe([...arr(t, 'aliases'), sourceTitle, ...arr(s, 'aliases')], norm)
     .filter(a => !excluded.has(norm(a)));
-  const sources = dedupe([...arr(t, 'sources'), ...arr(s, 'sources')], v => v.trim().toLowerCase())
-    .filter(v => !namesAPage(v));
+  const sources = dedupe([...arr(t, 'sources'), ...arr(s, 'sources')], v => v.trim().toLowerCase());
   const tags = dedupe([...arr(t, 'tags'), ...arr(s, 'tags')]);
   const created = [unquote(t.created), unquote(s.created)].filter((d): d is string => !!d).sort()[0];
 

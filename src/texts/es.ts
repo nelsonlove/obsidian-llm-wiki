@@ -658,7 +658,7 @@ export const ES_TEXTS = {
     mergeSourceNotDeleted: 'Fusionada en {target}, pero {source} no se pudo mover a la papelera ({error}).',
     mergeFailed: 'La fusión falló: {error}',
     mergeBusy: 'Espera a que termine la ingesta, la revisión o la fusión en curso.',
-    mergeKindMismatch: '{source} y {target} no son el mismo tipo de página: una página de la carpeta de fuentes solo se fusiona con otra página de esa carpeta.',
+    mergeSourcesPage: '{page} está en la carpeta de fuentes. Una página de fuente registra de dónde vino el conocimiento, así que no se fusiona.',
     mergeNoTargets: 'No hay otra página del wiki en la que fusionar.',
     mergeNotWikiPage: 'Esta página no es una página del wiki, así que no se puede fusionar.',
     mergePartialFailure: 'Fusionada en {target}, pero un paso posterior falló ({error}), así que se conserva {source}.',

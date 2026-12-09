@@ -2,7 +2,7 @@
 // The UI is a set of callbacks here, so the flow runs without Obsidian.
 
 import { describe, it, expect, vi } from 'vitest';
-import { mergePageInto, type MergeEngine, type MergeHost, type MergeUi } from '../../main-commands/merge-commands';
+import { mergePageInto, previewFiles, type MergeEngine, type MergeHost, type MergeUi } from '../../main-commands/merge-commands';
 import { createFakeLinkVault } from '../__support__/link-vault';
 import { MergeLock } from '../../core/merge-lock';
 import { TFile } from 'obsidian'; // mocked in setup.ts
@@ -131,10 +131,10 @@ describe('mergePageInto', () => {
     const { engine, host, notices, ui } = setup();
     const seen: boolean[] = [];
     const write = engine.writeMergedPage;
-    engine.writeMergedPage = vi.fn(async (p: string, c: string) => {
+    engine.writeMergedPage = vi.fn(async (p: string, c: string, expected: string) => {
       seen.push(engine.isMerging());
       await mergePageInto(host, SRC, ui(true));
-      return write(p, c);
+      return write(p, c, expected);
     });
     await mergePageInto(host, SRC, ui(true));
     expect(seen).toEqual([true]);
@@ -163,33 +163,35 @@ describe('mergePageInto', () => {
     ]);
   });
 
-  it('refuses to merge a sources page into a non-sources page, and the other way round (round 3, finding 3)', async () => {
-    const S = 'wiki/sources/Delta.md';
-    const one = setup({ files: { [S]: '# Delta\n', 'wiki/sources/Eps.md': '# Eps\n' }, pages: [S, 'wiki/sources/Eps.md', TGT] });
-    // A picker that ignores the list it was given still cannot cross kinds.
-    const u1: MergeUi = { ...one.ui(true), pickTarget: vi.fn(async () => ({ path: TGT, title: TGT, wikiLink: TGT })) };
-    await mergePageInto(one.host, S, u1);
-    expect(one.engine.writeMergedPage).not.toHaveBeenCalled();
-    expect(one.notices).toEqual([
-      'wiki/sources/Delta and wiki/entities/Alpha are not the same kind of page: a page in the sources folder merges only with another page there.',
-    ]);
-    const two = setup({ files: { [S]: '# Delta\n' }, pages: [SRC, S] });
-    const u = two.ui(true, S);
-    await mergePageInto(two.host, SRC, u);
-    expect(u.confirm).not.toHaveBeenCalled();
-    expect(two.notices).toHaveLength(1);
+  it('lists the log and the index once in the preview, even when the plan already names them (round 7, finding 5)', () => {
+    expect(previewFiles([TGT, 'wiki/index.md', 'Notes/Gamma.md'], 'wiki')).toEqual([TGT, 'wiki/index.md', 'Notes/Gamma.md', 'wiki/log.md']);
   });
 
-  it('offers only pages of the same kind in the picker (round 4, finding 8)', async () => {
+  it('refuses a page in the sources folder, before the picker (round 7, scope cut)', async () => {
     const S = 'wiki/sources/Delta.md';
-    const S2 = 'wiki/sources/Eps.md';
-    const { host, ui } = setup({ files: { [S]: '# Delta\n', [S2]: '# Eps\n' }, pages: [SRC, TGT, S, S2] });
+    const { engine, host, notices, ui } = setup({ files: { [S]: '# Delta\n', 'wiki/sources/Eps.md': '# Eps\n' }, pages: [S, 'wiki/sources/Eps.md', TGT] });
+    const u = ui(true);
+    await mergePageInto(host, S, u);
+    expect(u.pickTarget).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual([
+      'wiki/sources/Delta is in the sources folder. A source page records where knowledge came from, so it is not merged.',
+    ]);
+  });
+
+  it('offers no sources page in the picker, and refuses one a picker returns anyway (round 7, scope cut)', async () => {
+    const S = 'wiki/sources/Delta.md';
+    const { engine, host, notices, ui } = setup({ files: { [S]: '# Delta\n' }, pages: [SRC, TGT, S] });
     const u = ui(false);
     await mergePageInto(host, SRC, u);
     expect(u.pickTarget).toHaveBeenCalledWith([expect.objectContaining({ path: TGT })]);
-    const v = ui(false, S2);
-    await mergePageInto(host, S, v);
-    expect(v.pickTarget).toHaveBeenCalledWith([expect.objectContaining({ path: S2 })]);
+    const v: MergeUi = { ...ui(true), pickTarget: vi.fn(async () => ({ path: S, title: S, wikiLink: S })) };
+    await mergePageInto(host, SRC, v);
+    expect(v.confirm).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual([
+      'wiki/sources/Delta is in the sources folder. A source page records where knowledge came from, so it is not merged.',
+    ]);
   });
 
   it('takes the wiki folder from the engine, not from a fallback on the settings (round 5, finding 6)', async () => {

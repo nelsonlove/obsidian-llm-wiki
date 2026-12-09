@@ -192,6 +192,15 @@ export interface HeadingRetargetOptions {
    * that the target already has (`#Notes` → `#Section#Notes`).
    */
   mapSubpath?: (subpath: string) => string;
+  /**
+   * Files whose wikilinks keep their link-reduced text (#677): a link with no
+   * display text gets the old link's last path segment and subpath as its
+   * display (`[[Source#H]]` → `[[Target#H|Source#H]]`), so a note's
+   * link-reduced fingerprint does not move and the drift check does not call
+   * it edited. An embed takes no display text this way (`|` sets its size or
+   * alt text), so a rewritten embed, and a markdown link, still read as an edit.
+   */
+  keepReducedText?: (filePath: string) => boolean;
 }
 
 /**
@@ -225,10 +234,13 @@ export function planHeadingRetarget(
   const unhandledFiles = new Set<string>();
   for (const found of collectResolvingReferences(deps, new Set([fromPath]), opts.skipPaths)) {
     const newLinkpath = chooseLinkpath(deps.metadataCache, found.file.path, found.linkpath, toPath);
+    const reduced = opts.keepReducedText?.(found.file.path)
+      ? `${found.linkpath.slice(found.linkpath.lastIndexOf('/') + 1)}${found.subpath}`
+      : undefined;
     const spec: RebuildSpec = {
       linkpath: newLinkpath,
       anchor: found.subpath ? mapSubpath(found.subpath) : `#${opts.section}`,
-      fallbackDisplay: found.subpath ? undefined : opts.sourceTitle,
+      fallbackDisplay: reduced ?? (found.subpath ? undefined : opts.sourceTitle),
       inTable: found.inTable,
     };
     const replacement = rebuildReference(found.ref, spec);
@@ -252,196 +264,6 @@ export function tableVariant(ref: RetargetReference, spec: RebuildSpec, replacem
   if (spec.inTable) return undefined;
   const inTable = rebuildReference(ref, { ...spec, inTable: true });
   return inTable !== null && inTable !== replacement ? inTable : undefined;
-}
-
-/** A `sources:` entry in one note's frontmatter to write again with a new destination. */
-export interface SourcesEdit {
-  file: RetargetFile;
-  /** The entry's link as written, e.g. `[[sources/Beta]]`. */
-  original: string;
-  /** The new link; the empty string removes the entry, because the note already lists the target. */
-  replacement: string;
-}
-
-const isSourcesKey = (key: string): boolean => key === 'sources' || key.startsWith('sources.');
-
-/**
- * Plan the rewrite of `sources:` entries that resolve to `fromPath` so they
- * name `toPath`, in every file but `fromPath` and `skipPaths`. For a merge of
- * one source page into another: a `sources:` entry holds a page link, so it
- * gets the target page, with no section. The link shape is kept as body links
- * keep it. An entry whose written form does not start with its linkpath is
- * not guessed at: it is counted in `unhandled`.
- */
-export function planSourcesRetarget(
-  deps: RetargetDeps,
-  fromPath: string,
-  toPath: string,
-  skipPaths?: ReadonlySet<string>
-): { edits: SourcesEdit[]; unhandled: number; unhandledFiles: string[] } {
-  const edits: SourcesEdit[] = [];
-  let unhandled = 0;
-  const unhandledFiles = new Set<string>();
-  const linkpathOf = (link: string): string => link.split('#')[0];
-  for (const file of deps.vault.getMarkdownFiles()) {
-    if (file.path === fromPath || skipPaths?.has(file.path)) continue;
-    const entries = (deps.metadataCache.getFileCache(file)?.frontmatterLinks ?? []).filter(l => isSourcesKey(l.key));
-    const destOf = (link: string): string | undefined => {
-      const linkpath = linkpathOf(link);
-      return linkpath ? deps.metadataCache.getFirstLinkpathDest(linkpath, file.path)?.path : undefined;
-    };
-    // A note that already lists the target loses the entry for the source
-    // instead of listing the target twice.
-    let listsTarget = entries.some(l => destOf(l.link) === toPath);
-    for (const link of entries) {
-      if (destOf(link.link) !== fromPath) continue;
-      const linkpath = linkpathOf(link.link);
-      if (!link.original.startsWith(`[[${linkpath}`)) {
-        unhandled++;
-        unhandledFiles.add(file.path);
-        continue;
-      }
-      if (listsTarget) {
-        edits.push({ file, original: link.original, replacement: '' });
-        continue;
-      }
-      // A source page is cited as a whole: the entry names the target page,
-      // with no `#subpath`, and keeps its display text.
-      const newLinkpath = chooseLinkpath(deps.metadataCache, file.path, linkpath, toPath);
-      const rest = link.original.slice(2 + linkpath.length).replace(/^#[^|\]]*/, '');
-      edits.push({ file, original: link.original, replacement: `[[${newLinkpath}${rest}` });
-      listsTarget = true;
-    }
-  }
-  return { edits, unhandled, unhandledFiles: [...unhandledFiles].sort() };
-}
-
-/**
- * Replace the planned entries inside the `sources:` property of one note's
- * frontmatter, and nowhere else. The cache gives frontmatter links no offsets,
- * so the text is the check: each planned original must occur in that property
- * exactly as many times as it was planned, or nothing in the file changes and
- * every edit counts as stale. Line endings are left as they are.
- */
-export function applySourcesEditsToText(
-  text: string,
-  edits: readonly SourcesEdit[]
-): { text: string; applied: number; stale: number } {
-  const region = sourcesRegion(text);
-  if (!region) return { text, applied: 0, stale: edits.length };
-  const stale = { text, applied: 0, stale: edits.length };
-  // Per original: one new link for `keep` of its entries, and `remove` more
-  // entries to drop. Identical entries are rewritten first-come: the first
-  // ones get the new link, the later ones are removed.
-  const wanted = new Map<string, { replacement: string; keep: number; remove: number }>();
-  for (const e of edits) {
-    const entry = wanted.get(e.original) ?? { replacement: '', keep: 0, remove: 0 };
-    if (e.replacement === '') entry.remove++;
-    else if (entry.keep > 0 && entry.replacement !== e.replacement) return stale;
-    else { entry.replacement = e.replacement; entry.keep++; }
-    wanted.set(e.original, entry);
-  }
-  let part = text.slice(region.start, region.end);
-  for (const [original, { keep, remove }] of wanted) {
-    if (part.split(original).length - 1 !== keep + remove) return stale;
-  }
-  for (const [original, { replacement, keep, remove }] of wanted) {
-    const pieces = part.split(original);
-    // Rewrite the first `keep` occurrences; the rest still read `original`.
-    part = pieces.slice(0, keep + 1).join(replacement) + (remove > 0 ? original : '') + pieces.slice(keep + 1).join(original);
-    for (let i = 0; i < remove; i++) {
-      const next = removeSourcesEntry(part, original);
-      if (next === null) return stale;
-      part = next;
-    }
-  }
-  return { text: text.slice(0, region.start) + part + text.slice(region.end), applied: edits.length, stale: 0 };
-}
-
-const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * Remove one entry from the text of a `sources:` property: a block list item
- * (`  - "[[Beta]]"`, with the line break before it) or a flow list element
- * (`"[[Beta]]", `). Null when the entry is in neither form.
- */
-function removeSourcesEntry(part: string, original: string): string | null {
-  const quoted = `(["']?)${escapeRegExp(original)}\\1`;
-  const forms = [
-    // A block item, with a trailing `# comment`; the line break before it
-    // goes too. A CRLF line keeps its `\r` when it ends the region.
-    new RegExp(`\\r?\\n[ \\t]*-[ \\t]*${quoted}(?:[ \\t]+#[^\\r\\n]*)?[ \\t]*(?=\\r?\\n|\\r?$)`),
-    // A flow element, on one line or over several: the comma and the space
-    // or line break after it (or, for the last element, before it) go too.
-    new RegExp(`${quoted}[ \\t]*,\\s*`),
-    new RegExp(`\\s*,\\s*${quoted}`),
-  ];
-  for (const form of forms) {
-    if (form.test(part)) return part.replace(form, '');
-  }
-  return null;
-}
-
-/** The offsets of the top-level `sources:` property, with its list lines, inside the leading frontmatter. */
-function sourcesRegion(text: string): { start: number; end: number } | null {
-  const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!fm) return null;
-  const bodyStart = fm[0].indexOf('\n') + 1;
-  const bodyEnd = bodyStart + fm[1].length;
-  let offset = bodyStart;
-  let start = -1;
-  let end = -1;
-  for (const line of fm[1].split('\n')) {
-    const lineEnd = offset + line.length;
-    // A `# comment` line at column 0 is no key: it does not end the property.
-    const topLevel = !/^[ \t]/.test(line) && !/^[-#]/.test(line) && line.trim() !== '';
-    if (start < 0) {
-      if (topLevel && /^sources\s*:/.test(line)) { start = offset; end = lineEnd; }
-    } else if (topLevel) {
-      break;
-    } else if (line.trim() !== '') {
-      end = lineEnd;
-    }
-    offset = lineEnd + 1;
-  }
-  return start < 0 ? null : { start, end: Math.min(end, bodyEnd) };
-}
-
-/** Apply `sources:` edits, one `vault.process` per file. */
-export async function applySourcesEdits(
-  deps: RetargetDeps,
-  edits: readonly SourcesEdit[]
-): Promise<RetargetResult> {
-  const byFile = new Map<string, { file: RetargetFile; edits: SourcesEdit[] }>();
-  for (const e of edits) {
-    const entry = byFile.get(e.file.path);
-    if (entry) entry.edits.push(e);
-    else byFile.set(e.file.path, { file: e.file, edits: [e] });
-  }
-  let filesChanged = 0;
-  let linksRewritten = 0;
-  let stale = 0;
-  let done = 0;
-  for (const entry of byFile.values()) {
-    let result = { applied: 0, stale: 0 };
-    try {
-      await deps.vault.process(entry.file, data => {
-        const out = applySourcesEditsToText(data, entry.edits);
-        result = out;
-        return out.text;
-      });
-    } catch (error) {
-      return {
-        filesChanged, linksRewritten, stale,
-        error: error instanceof Error ? error.message : String(error),
-        notReached: edits.length - done,
-      };
-    }
-    done += entry.edits.length;
-    stale += result.stale;
-    if (result.applied > 0) { filesChanged++; linksRewritten += result.applied; }
-  }
-  return { filesChanged, linksRewritten, stale };
 }
 
 /**
@@ -501,13 +323,37 @@ export function countFrontmatterLinksTo(
 }
 
 /**
+ * Fenced code blocks dropped, as CommonMark reads them: a backtick fence's
+ * info string holds no backtick, and the closing run is the same character,
+ * at least as long, with nothing after it. A fence that is never closed is
+ * read as text, so it can only block a merge, never hide a link.
+ */
+function withoutFences(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      const fence = open[1];
+      const close = lines.findIndex((line, j) => {
+        if (j <= i) return false;
+        const m = /^[ \t]*(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+        return !!m && m[1][0] === fence[0] && m[1].length >= fence.length;
+      });
+      if (close >= 0) { i = close; continue; }
+    }
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
+/**
  * Fenced code blocks, inline code spans (opened and closed by backtick runs
  * of the same length, inside one paragraph) and `%%` comments, blanked so
  * their links are not read. A comment with no closing `%%` runs to the end.
  */
 function withoutCode(text: string): string {
-  return text
-    .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, '')
+  return withoutFences(text)
     // No lookbehind (the Obsidian rules forbid it): `$1` is the character
     // before the span. The length cap keeps a text with many unpaired
     // backticks fast; a longer span is read as text, which can only block.

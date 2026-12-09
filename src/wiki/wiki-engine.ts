@@ -519,9 +519,14 @@ export class WikiEngine {
    * Write the merged page through the full write gate, except that it does not
    * stop on an ingest's cancel: an ingest that waits for the merge holds a
    * live controller, and its cancel is not meant for the merge.
+   *
+   * The page must still hold `expected`, the text the preview was built from.
+   * The check runs inside the write (`vault.process`), so an edit made after
+   * the merge's own check is refused, not overwritten; a page that is gone is
+   * refused, not created again.
    */
-  async writeMergedPage(path: string, content: string): Promise<void> {
-    await this.writeFileWithIntent(path, content, { ...FULL_WRITE_INTENT, cancel: 'none' });
+  async writeMergedPage(path: string, content: string, expected: string): Promise<void> {
+    await this.writeFileWithIntent(path, content, { ...FULL_WRITE_INTENT, cancel: 'none' }, expected);
   }
 
   /** The wiki folder the write gate uses, for callers that must agree with it. */
@@ -2647,7 +2652,9 @@ export class WikiEngine {
   async writeFileWithIntent(
     path: string,
     content: string,
-    intent: WriteIntent
+    intent: WriteIntent,
+    /** Fork (manual merge): write only if the file holds exactly this text. */
+    expected?: string
   ): Promise<boolean> {
     // #646: a cancelled ingest stops at the next page write. The abort signal
     // reaches the model call only since the same fix; before, every call ran
@@ -2692,7 +2699,7 @@ export class WikiEngine {
       }
     }
 
-    const outcome = await this.rawWrite(path, content, intent);
+    const outcome = await this.rawWrite(path, content, intent, expected);
 
     // `absent` means nothing was written: the file was gone and this intent may
     // not create it. The two layers below are consequences of a write, so they
@@ -2723,13 +2730,20 @@ export class WikiEngine {
    * is what makes it usable by the PDF sidecar, whose comment at `:845-851` is the
    * original evidence that one gate for every write was the wrong shape.
    */
-  private async rawWrite(path: string, content: string, intent: WriteIntent): Promise<string> {
+  private async rawWrite(path: string, content: string, intent: WriteIntent, expected?: string): Promise<string> {
+    // Fork (manual merge): with `expected`, the file's text is compared inside
+    // the write itself, and a mismatch rejects with nothing written.
+    const changed = (): Error => new Error(`Cannot merge: ${path} changed after the preview. Run the merge again.`);
+    const update = (f: TFile): Promise<string> => this.app.vault.process(f, data => {
+      if (expected !== undefined && data !== expected) throw changed();
+      return content;
+    });
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const file = this.app.vault.getAbstractFileByPath(path);
         if (file instanceof TFile) {
           console.debug(`Attempt ${attempt + 1}: File exists, updating:`, path);
-          await this.app.vault.process(file, () => content);
+          await update(file);
           console.debug('Update success:', path);
           return 'updated';
         }
@@ -2742,11 +2756,14 @@ export class WikiEngine {
           const resolved = this.resolveFileInVault(path);
           if (resolved instanceof TFile) {
             console.debug('createOrUpdateFile: resolved via directory scan:', path);
-            await this.app.vault.process(resolved, () => content);
+            await update(resolved);
             console.debug('Update success (resolved path):', path);
             return 'updated';
           }
         }
+
+        // A file that must hold `expected` and is gone has changed too.
+        if (expected !== undefined) throw changed();
 
         if (!intent.create) {
           // Update-only intent. The NFC/NFD scan above already looked, so the file
@@ -2779,7 +2796,7 @@ export class WikiEngine {
             if (resolved) console.debug('Retry found file via full scan:', path);
           }
           if (resolved instanceof TFile) {
-            await this.app.vault.process(resolved, () => content);
+            await update(resolved);
             console.debug('Update succeeded after file resolution:', path);
             return 'recovered';
           }
@@ -2804,7 +2821,7 @@ export class WikiEngine {
       if (file) console.debug('createOrUpdateFile: resolved via full scan:', path);
     }
     if (file) {
-      await this.app.vault.process(file, () => content);
+      await update(file);
       console.debug('Final update succeeded:', path);
       return 'recovered';
     } else {

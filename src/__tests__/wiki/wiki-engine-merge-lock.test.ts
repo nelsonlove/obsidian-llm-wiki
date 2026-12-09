@@ -74,12 +74,12 @@ describe('WikiEngine merge lock', () => {
   });
 
   it('a merged-page write does not stop on a waiting ingest\'s cancel (round 3, finding 5)', async () => {
-    const h = createWikiEngineHarness();
+    const h = createWikiEngineHarness({ files: { 'wiki/entities/Alpha.md': '# Alpha\n' } });
     let release: () => void = () => {};
     const merge = h.engine.runMerge(() => new Promise<void>(resolve => { release = resolve; }));
     const ingest = h.engine.ingestSource(mdFile('sources/note.md')).catch(() => undefined);
     h.engine.cancelIngestion();
-    await expect(h.engine.writeMergedPage('wiki/entities/Alpha.md', '# Alpha\n')).resolves.toBeUndefined();
+    await expect(h.engine.writeMergedPage('wiki/entities/Alpha.md', '# Alpha\n\nMerged.\n', '# Alpha\n')).resolves.toBeUndefined();
     release();
     await merge;
     await ingest;
@@ -104,6 +104,23 @@ describe('WikiEngine merge lock', () => {
     h.engine.cancelIngestion();
     await expect(h.engine.logLintFix('Lint', '- x')).rejects.toThrow(/cancelled/);
     await ingest;
+  });
+
+  it('writes the merged page only if it still holds the previewed text, checked inside the write (round 7, finding 2)', async () => {
+    const P = 'wiki/entities/Alpha.md';
+    const h = createWikiEngineHarness({ files: { [P]: '# Alpha\n\nTyped since the preview.\n' } });
+    await expect(h.engine.writeMergedPage(P, '# Alpha\n\nMerged.\n', '# Alpha\n')).rejects.toThrow(/changed after the preview/);
+    expect(h.files.get(P)).toBe('# Alpha\n\nTyped since the preview.\n');
+    expect(h.writtenPaths).toEqual([]);
+
+    await h.engine.writeMergedPage(P, '# Alpha\n\nMerged.\n', '# Alpha\n\nTyped since the preview.\n');
+    expect(h.files.get(P)).toContain('Merged.');
+  });
+
+  it('refuses the merged-page write when the page is gone, instead of creating it', async () => {
+    const h = createWikiEngineHarness();
+    await expect(h.engine.writeMergedPage('wiki/entities/Alpha.md', '# Alpha\n', '# Alpha\n')).rejects.toThrow(/changed after the preview/);
+    expect(h.files.has('wiki/entities/Alpha.md')).toBe(false);
   });
 
   it('tells the file watcher about a write the merge makes outside the write gate (round 3, finding 4)', () => {

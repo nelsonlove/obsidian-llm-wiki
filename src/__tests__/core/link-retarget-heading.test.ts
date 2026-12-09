@@ -6,7 +6,6 @@ import {
   applyEditsToText,
   countFrontmatterLinksTo,
   countTextLinksTo,
-  applySourcesEditsToText,
 } from '../../core/link-retarget';
 import { createFakeLinkVault } from '../__support__/link-vault';
 
@@ -286,11 +285,37 @@ describe('review round 6 (minors)', () => {
     ].join('\n');
     expect(countTextLinksTo(fake.metadataCache, text, TO, FROM)).toBe(1);
   });
+});
 
-  it('applySourcesEditsToText reads past a comment line at column 0 inside sources:', () => {
-    const text = '---\nsources:\n  - "[[Gamma]]"\n# a note\n  - "[[Beta]]"\ntags: []\n---\nBody.\n';
-    const out = applySourcesEditsToText(text, [{ file: { path: 'n.md' }, original: '[[Beta]]', replacement: '[[Alpha]]' }]);
-    expect(out.stale).toBe(0);
-    expect(out.text).toBe('---\nsources:\n  - "[[Gamma]]"\n# a note\n  - "[[Alpha]]"\ntags: []\n---\nBody.\n');
+describe('review round 7', () => {
+  const count = (lines: string[]): number => {
+    const fake = createFakeLinkVault({ [FROM]: '# Beta\n', [TO]: '# Alpha\n' });
+    return countTextLinksTo(fake.metadataCache, lines.join('\n'), TO, FROM);
+  };
+
+  it('does not open a backtick fence whose info string holds a backtick (finding 3)', () => {
+    expect(count(['```a`b', '[[Beta]]', '', 'Text.'])).toBe(1);
+  });
+
+  it('closes a fence only with a run as long as the opening and no info string (finding 3)', () => {
+    expect(count(['````', '[[Beta]]', '```', '[[Beta]]', '```js', '[[Beta]]', '````', 'After: [[Beta]].'])).toBe(1);
+    expect(count(['~~~', '[[Beta]]', '```', '~~~~', 'After: [[Beta]].'])).toBe(1);
+  });
+
+  it('reads the rest of the file as text when a fence is never closed (finding 3)', () => {
+    expect(count(['Before [[Beta]].', '```', '[[Beta]]', 'and [[Beta]]'])).toBe(3);
+  });
+
+  it('keeps the link-reduced text of a rewritten wikilink in a note outside the wiki (finding 4)', async () => {
+    const N = 'Notes/Gamma.md';
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n', [TO]: '# Alpha\n',
+      [N]: 'See [[Beta#Part]], [[entities/Beta]] and ![[Beta#Part]].\n',
+      'wiki/concepts/Eps.md': 'See [[Beta#Part]].\n',
+    });
+    const edits = plannedEdits(fake, FROM, TO, opts({ keepReducedText: p => !p.startsWith('wiki/') }));
+    await applyRetargetEdits(fake, edits);
+    expect(fake.read(N)).toBe('See [[Alpha#Part|Beta#Part]], [[entities/Alpha#Beta|Beta]] and ![[Alpha#Part]].\n');
+    expect(fake.read('wiki/concepts/Eps.md')).toBe('See [[Alpha#Part]].\n');
   });
 });

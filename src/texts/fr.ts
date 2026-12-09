@@ -589,7 +589,7 @@ export const FR_TEXTS = {
     mergeSourceNotDeleted: 'Fusionné dans {target}, mais {source} n\'a pas pu être mis à la corbeille ({error}).',
     mergeFailed: 'Échec de la fusion : {error}',
     mergeBusy: 'Attendez la fin de l\'ingestion, de la vérification ou de la fusion en cours.',
-    mergeKindMismatch: '{source} et {target} ne sont pas le même type de page : une page du dossier des sources ne fusionne qu\'avec une autre page de ce dossier.',
+    mergeSourcesPage: '{page} est dans le dossier des sources. Une page source indique d\'où vient le savoir, elle n\'est donc pas fusionnée.',
     mergeNoTargets: 'Aucune autre page du wiki dans laquelle fusionner.',
     mergeNotWikiPage: 'Cette page n\'est pas une page du wiki, elle ne peut donc pas être fusionnée.',
     mergePartialFailure: 'Fusionné dans {target}, mais une étape suivante a échoué ({error}), donc {source} est conservé.',

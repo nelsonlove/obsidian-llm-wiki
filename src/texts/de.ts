@@ -659,7 +659,7 @@ export const DE_TEXTS = {
     mergeSourceNotDeleted: 'In {target} zusammengeführt, aber {source} konnte nicht in den Papierkorb verschoben werden ({error}).',
     mergeFailed: 'Zusammenführen fehlgeschlagen: {error}',
     mergeBusy: 'Warten Sie, bis die laufende Aufnahme, Prüfung oder Zusammenführung beendet ist.',
-    mergeKindMismatch: '{source} und {target} sind nicht dieselbe Art von Seite: Eine Seite im Quellenordner lässt sich nur mit einer anderen Seite dort zusammenführen.',
+    mergeSourcesPage: '{page} liegt im Quellenordner. Eine Quellenseite hält fest, woher Wissen stammt, deshalb wird sie nicht zusammengeführt.',
     mergeNoTargets: 'Es gibt keine andere Wiki-Seite zum Zusammenführen.',
     mergeNotWikiPage: 'Diese Seite ist keine Wiki-Seite und kann nicht zusammengeführt werden.',
     mergePartialFailure: 'In {target} zusammengeführt, aber ein späterer Schritt schlug fehl ({error}), daher bleibt {source} erhalten.',

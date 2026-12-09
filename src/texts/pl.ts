@@ -610,7 +610,7 @@ export const PL_TEXTS = {
     mergeSourceNotDeleted: 'Scalono z {target}, ale nie udało się przenieść {source} do kosza ({error}).',
     mergeFailed: 'Scalanie nie powiodło się: {error}',
     mergeBusy: 'Poczekaj na zakończenie bieżącego wczytywania, sprawdzania lub scalania.',
-    mergeKindMismatch: '{source} i {target} to strony różnego rodzaju: stronę z folderu źródeł można scalić tylko z inną stroną z tego folderu.',
+    mergeSourcesPage: '{page} jest w folderze źródeł. Strona źródła zapisuje, skąd pochodzi wiedza, więc nie jest scalana.',
     mergeNoTargets: 'Nie ma innej strony wiki, z którą można scalić.',
     mergeNotWikiPage: 'Ta strona nie jest stroną wiki, więc nie można jej scalić.',
     mergePartialFailure: 'Scalono z {target}, ale późniejszy krok się nie powiódł ({error}), więc {source} została zachowana.',

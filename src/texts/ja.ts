@@ -586,7 +586,7 @@ export const JA_TEXTS = {
     mergeSourceNotDeleted: '{target} に統合しましたが、{source} をゴミ箱に移動できませんでした（{error}）。',
     mergeFailed: '統合に失敗しました：{error}',
     mergeBusy: '実行中の取り込み、チェック、または統合が終わるまでお待ちください。',
-    mergeKindMismatch: '{source} と {target} は同じ種類のページではありません。ソースフォルダーのページは、同じフォルダーの別のページとだけ統合できます。',
+    mergeSourcesPage: '{page} はソースフォルダーにあります。ソースページは知識の出どころを記録するため、統合しません。',
     mergeNoTargets: '統合先となる他の Wiki ページがありません。',
     mergeNotWikiPage: 'このページは Wiki ページではないため、統合できません。',
     mergePartialFailure: '{target} に統合しましたが、後続の処理が失敗したため（{error}）、{source} は残しました。',

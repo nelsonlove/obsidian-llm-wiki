@@ -611,7 +611,7 @@ export const EN_TEXTS = {
     mergeSourceNotDeleted: 'Merged into {target}, but {source} could not be moved to the trash ({error}).',
     mergeFailed: 'Merge failed: {error}',
     mergeBusy: 'Wait until the current ingest, lint or merge finishes.',
-    mergeKindMismatch: '{source} and {target} are not the same kind of page: a page in the sources folder merges only with another page there.',
+    mergeSourcesPage: '{page} is in the sources folder. A source page records where knowledge came from, so it is not merged.',
     mergeNoTargets: 'There is no other wiki page to merge into.',
     mergeNotWikiPage: 'This page is not a wiki page, so it cannot be merged.',
     mergePartialFailure: 'Merged into {target}, but a later step failed ({error}), so {source} was kept.',

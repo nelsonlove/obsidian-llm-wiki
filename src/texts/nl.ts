@@ -610,7 +610,7 @@ export const NL_TEXTS = {
     mergeSourceNotDeleted: 'Samengevoegd in {target}, maar {source} kon niet naar de prullenbak worden verplaatst ({error}).',
     mergeFailed: 'Samenvoegen mislukt: {error}',
     mergeBusy: 'Wacht tot de huidige verwerking, controle of samenvoeging klaar is.',
-    mergeKindMismatch: '{source} en {target} zijn niet dezelfde soort pagina: een pagina in de bronnenmap wordt alleen samengevoegd met een andere pagina daar.',
+    mergeSourcesPage: '{page} staat in de bronnenmap. Een bronpagina legt vast waar kennis vandaan komt, dus die wordt niet samengevoegd.',
     mergeNoTargets: 'Er is geen andere wikipagina om in samen te voegen.',
     mergeNotWikiPage: 'Deze pagina is geen wikipagina en kan dus niet worden samengevoegd.',
     mergePartialFailure: 'Samengevoegd in {target}, maar een latere stap mislukte ({error}), dus {source} is bewaard.',

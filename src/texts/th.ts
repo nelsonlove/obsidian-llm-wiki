@@ -610,7 +610,7 @@ export const TH_TEXTS = {
     mergeSourceNotDeleted: 'รวมเข้ากับ {target} แล้ว แต่ย้าย {source} ไปถังขยะไม่ได้ ({error})',
     mergeFailed: 'การรวมล้มเหลว: {error}',
     mergeBusy: 'โปรดรอให้การนำเข้า การตรวจสอบ หรือการรวมที่กำลังทำอยู่เสร็จก่อน',
-    mergeKindMismatch: '{source} และ {target} เป็นหน้าคนละประเภท หน้าในโฟลเดอร์แหล่งที่มารวมได้เฉพาะกับหน้าอื่นในโฟลเดอร์นั้น',
+    mergeSourcesPage: '{page} อยู่ในโฟลเดอร์แหล่งที่มา หน้าแหล่งที่มาบันทึกว่าความรู้มาจากไหน จึงไม่ถูกรวม',
     mergeNoTargets: 'ไม่มีหน้าวิกิอื่นให้รวมเข้าไป',
     mergeNotWikiPage: 'หน้านี้ไม่ใช่หน้าวิกิ จึงรวมไม่ได้',
     mergePartialFailure: 'รวมเข้ากับ {target} แล้ว แต่ขั้นตอนถัดไปล้มเหลว ({error}) จึงเก็บ {source} ไว้',

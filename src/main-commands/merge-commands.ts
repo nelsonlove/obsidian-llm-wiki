@@ -39,7 +39,7 @@ export interface MergeEngine {
   getExistingWikiPages(): Promise<WikiPageRef[]>;
   tryReadFile(path: string): Promise<string | null>;
   /** The full write gate, but not stopped by an ingest's cancel. */
-  writeMergedPage(path: string, content: string): Promise<void>;
+  writeMergedPage(path: string, content: string, expected: string): Promise<void>;
   deleteFile(path: string): Promise<void>;
   generateIndexFromEngine(): Promise<void>;
   logLintFix(operation: string, details: string): Promise<void>;
@@ -127,13 +127,15 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     return;
   }
   // A source page records where knowledge came from, and other pages name it
-  // in `sources:`; an entity or concept page is knowledge. One kind does not
-  // fold into the other, so the picker offers only the same kind.
-  // The engine's own value, so the kind test and the preview's guard agree
-  // with the write gate that writes the target.
+  // in `sources:`; it is not merged, either way. The engine's own folder, so
+  // this test and the preview's guard agree with the write gate.
   const wikiFolder = engine.getWikiFolder();
   const isSourcePage = (path: string): boolean => path.startsWith(`${wikiFolder}/sources/`);
-  const candidates = pages.filter(p => p.path !== sourcePath && isSourcePage(p.path) === isSourcePage(sourcePath));
+  if (isSourcePage(sourcePath)) {
+    ui.notice(fill(getText(lang, 'mergeSourcesPage'), { page: shortName(sourcePath) }));
+    return;
+  }
+  const candidates = pages.filter(p => p.path !== sourcePath && !isSourcePage(p.path));
   if (candidates.length === 0) {
     ui.notice(getText(lang, 'mergeNoTargets'));
     return;
@@ -141,8 +143,8 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
 
   const target = await ui.pickTarget(candidates);
   if (!target) return;
-  if (isSourcePage(sourcePath) !== isSourcePage(target.path)) {
-    ui.notice(fill(getText(lang, 'mergeKindMismatch'), { source: shortName(sourcePath), target: shortName(target.path) }));
+  if (isSourcePage(target.path)) {
+    ui.notice(fill(getText(lang, 'mergeSourcesPage'), { page: shortName(target.path) }));
     return;
   }
 
@@ -150,7 +152,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     vault: host.app.vault,
     metadataCache: host.app.metadataCache,
     tryReadFile: p => engine.tryReadFile(p),
-    createOrUpdateFile: (p, c) => engine.writeMergedPage(p, c),
+    createOrUpdateFile: (p, c, expected) => engine.writeMergedPage(p, c, expected),
     deleteFile: p => engine.deleteFile(p),
     beforeWrite: p => { engine.notifyExternalWrite(p); },
     isIndexed: f => cacheIsCurrent(host.app.metadataCache, f),
@@ -170,7 +172,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
         mentionsInSource: labels.mentions_in_source,
       },
       today: localDateStamp(),
-      rewriteSourcesLinks: isSourcePage(sourcePath),
+      wikiFolder,
       // The engine runs this gate on the target when it writes it; running it
       // here too makes the preview show the text that will be written.
       finalize: content => applyPageGuard(content, {
@@ -222,6 +224,14 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
   }
 }
 
+/**
+ * The files the preview lists: the plan's, plus the log and the index that the
+ * merge also writes, each once (a note that links the source may be one of them).
+ */
+export function previewFiles(filesToChange: readonly string[], wikiFolder: string): string[] {
+  return [...new Set([...filesToChange, `${wikiFolder}/log.md`, `${wikiFolder}/index.md`])];
+}
+
 /** The host `registerMergeCommand` needs: a plugin with the merge host's members. */
 export type MergeCommandHost = Plugin & {
   settings: LLMWikiSettings;
@@ -249,12 +259,7 @@ function obsidianMergeUi(plugin: MergeCommandHost): MergeUi {
       new WikiPageSuggestModal(plugin.app, pages, getText(lang, 'mergePickTarget'), resolve).open();
     }),
     confirm: mergePlan => new Promise(resolve => {
-      // The log entry and the index regeneration that follow the merge change two more files.
-      const wikiFolder = plugin.wikiEngine.getWikiFolder();
-      const plan = {
-        ...mergePlan,
-        filesToChange: [...mergePlan.filesToChange, `${wikiFolder}/log.md`, `${wikiFolder}/index.md`],
-      };
+      const plan = { ...mergePlan, filesToChange: previewFiles(mergePlan.filesToChange, plugin.wikiEngine.getWikiFolder()) };
       const values = {
         source: shortName(plan.sourcePath),
         target: shortName(plan.targetPath),

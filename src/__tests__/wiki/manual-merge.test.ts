@@ -30,7 +30,11 @@ function setup(files: Record<string, string>): {
     metadataCache: fake.metadataCache,
     tryReadFile: async (p: string) =>
       fake.vault.getFiles().some(f => f.path === p) ? fake.read(p) : null,
-    createOrUpdateFile: async (p: string, c: string) => { fake.write(p, c); },
+    // The engine's contract: the write checks the file still holds `expected`.
+    createOrUpdateFile: async (p: string, c: string, expected: string) => {
+      if (fake.read(p) !== expected) throw new Error(`${p} changed after the preview`);
+      fake.write(p, c);
+    },
     deleteFile: async (p: string) => { deleted.push(p); fake.remove(p); },
     // Present only so the test can prove nothing calls it.
     getClient: vi.fn(() => { throw new Error('manual merge must not reach an LLM'); }),
@@ -664,61 +668,16 @@ describe('review round 3', () => {
     expect(p.blockedLinks).toBe(0);
   });
 
-  describe('merging two pages of the sources folder (finding 3)', () => {
-    const S_SRC = 'wiki/sources/Beta.md';
-    const S_TGT = 'wiki/sources/Alpha.md';
-    const planSources = (deps: ManualMergeDeps) => planManualMerge(deps, {
-      sourcePath: S_SRC, targetPath: S_TGT, labels: LABELS, today: TODAY, rewriteSourcesLinks: true,
+  it('keeps a body provenance marker well formed', async () => {
+    const { deps, fake } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n',
+      'wiki/entities/Gamma.md': 'A fact. ^[Source: [[Beta]]]\n',
     });
-
-    it('rewrites sources: entries in other notes to the target page, and lists those files', async () => {
-      const { deps, fake, deleted } = setup({
-        [S_TGT]: '---\nsources:\n  - "[[Beta]]"\n  - "[[Note One]]"\n---\n\n# Alpha\n',
-        [S_SRC]: '---\nsources:\n  - "[[Beta]]"\n---\n\n# Beta\n\nText.\n',
-        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta]]"\n  - "[[Other]]"\n---\nBody [[Beta]].\n',
-        'wiki/entities/Delta.md': '---\nsources: ["[[sources/Beta]]"]\n---\nBody.\n',
-      });
-      const p = await planSources(deps);
-      expect(p.blockedLinks).toBe(0);
-      expect(p.filesToChange).toEqual([S_TGT, 'wiki/entities/Delta.md', 'wiki/entities/Gamma.md']);
-      // The target's and the source's own entries for the source page are dropped, not turned into self-links.
-      const fm = p.mergedContent.slice(0, p.mergedContent.indexOf('\n---', 3) + 4);
-      expect(fm).not.toContain('[[Beta]]');
-      expect(fm).not.toContain('[[Alpha]]');
-      expect(fm).toContain('[[Note One]]');
-      const result = await applyManualMerge(deps, p);
-      expect(result.status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe(
-        '---\nsources:\n  - "[[Alpha]]"\n  - "[[Other]]"\n---\nBody [[Alpha#Beta|Beta]].\n'
-      );
-      expect(fake.read('wiki/entities/Delta.md')).toBe('---\nsources: ["[[sources/Alpha]]"]\n---\nBody.\n');
-      expect(deleted).toEqual([S_SRC]);
-    });
-
-    it('keeps a body provenance marker well formed', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': 'A fact. ^[Source: [[Beta]]]\n',
-      });
-      await applyManualMerge(deps, await planSources(deps));
-      const text = fake.read('wiki/entities/Gamma.md');
-      expect(text).toBe('A fact. ^[Source: [[Alpha#Beta|Beta]]]\n');
-      expect(normalizeProvenanceMarkers(text)).toBe(text);
-    });
-
-    it('refuses before any write when a sources: entry changed after the preview', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta]]"\n---\nBody.\n',
-      });
-      const p = await planSources(deps);
-      fake.write('wiki/entities/Gamma.md', '---\nsources:\n  - "[[Other]]"\n---\nBody.\n');
-      const result = await applyManualMerge(deps, p);
-      expect(result.status).toBe('not-merged');
-      expect(fake.read(S_TGT)).toBe('# Alpha\n');
-    });
+    await applyManualMerge(deps, await plan(deps));
+    const text = fake.read('wiki/entities/Gamma.md');
+    expect(text).toBe('A fact. ^[Source: [[Alpha#Beta|Beta]]]\n');
+    expect(normalizeProvenanceMarkers(text)).toBe(text);
   });
 
   it('tells the host about every file it rewrites, before writing it (finding 4)', async () => {
@@ -800,52 +759,6 @@ describe('review round 4', () => {
     });
   });
 
-  describe('sources: entries (finding 4)', () => {
-    const S_SRC = 'wiki/sources/Beta.md';
-    const S_TGT = 'wiki/sources/Alpha.md';
-    const planSources = (deps: ManualMergeDeps) => planManualMerge(deps, {
-      sourcePath: S_SRC, targetPath: S_TGT, labels: LABELS, today: TODAY, rewriteSourcesLinks: true,
-    });
-
-    it('drops the #subpath of an entry it rewrites, and keeps its display text', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta#Part|The beta]]"\n---\nBody.\n',
-      });
-      expect((await applyManualMerge(deps, await planSources(deps))).status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources:\n  - "[[Alpha|The beta]]"\n---\nBody.\n');
-    });
-
-    it('removes the entry when the note already lists the target, in a block list and in a flow list', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Alpha]]"\n  - "[[Beta]]"\ntype: entity\n---\nBody.\n',
-        'wiki/entities/Delta.md': '---\nsources: ["[[Beta]]", "[[Alpha]]"]\n---\nBody.\n',
-        'wiki/entities/Eps.md': '---\nsources:\n  - "[[Beta]]"\n  - "[[sources/Beta]]"\n---\nBody.\n',
-      });
-      const p = await planSources(deps);
-      expect(p.blockedLinks).toBe(0);
-      expect((await applyManualMerge(deps, p)).status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources:\n  - "[[Alpha]]"\ntype: entity\n---\nBody.\n');
-      expect(fake.read('wiki/entities/Delta.md')).toBe('---\nsources: ["[[Alpha]]"]\n---\nBody.\n');
-      expect(fake.read('wiki/entities/Eps.md')).toBe('---\nsources:\n  - "[[Alpha]]"\n---\nBody.\n');
-    });
-
-    it('rewrites the first of two identical entries and removes the second', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta]]"\n  - "[[Other]]"\n  - "[[Beta]]"\n---\nBody.\n',
-      });
-      const p = await planSources(deps);
-      expect(p.blockedLinks).toBe(0);
-      expect((await applyManualMerge(deps, p)).status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources:\n  - "[[Alpha]]"\n  - "[[Other]]"\n---\nBody.\n');
-    });
-  });
-
   describe('a link that changed since the preview (finding 5)', () => {
     it('is counted once, with its own reason', async () => {
       const { deps, fake, deleted } = setup({
@@ -897,71 +810,6 @@ describe('review round 4', () => {
 });
 
 describe('review round 5', () => {
-  describe('sources: entries in other forms (finding 1)', () => {
-    const S_SRC = 'wiki/sources/Beta.md';
-    const S_TGT = 'wiki/sources/Alpha.md';
-    const planSources = (deps: ManualMergeDeps) => planManualMerge(deps, {
-      sourcePath: S_SRC, targetPath: S_TGT, labels: LABELS, today: TODAY, rewriteSourcesLinks: true,
-    });
-
-    it('removes an entry from a flow list written over several lines', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\nsources: [\n  "[[Alpha]]",\n  "[[Beta]]"\n]\n---\nBody.\n',
-        'wiki/entities/Delta.md': '---\nsources: [\n  "[[Beta]]",\n  "[[Alpha]]"\n]\n---\nBody.\n',
-      });
-      const p = await planSources(deps);
-      expect(p.blockedLinks).toBe(0);
-      expect((await applyManualMerge(deps, p)).status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources: [\n  "[[Alpha]]"\n]\n---\nBody.\n');
-      expect(fake.read('wiki/entities/Delta.md')).toBe('---\nsources: [\n  "[[Alpha]]"\n]\n---\nBody.\n');
-    });
-
-    it('removes a block list entry that carries a trailing comment', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Alpha]]"\n  - "[[Beta]]"  # the old page\ntype: entity\n---\nBody.\n',
-      });
-      expect((await applyManualMerge(deps, await planSources(deps))).status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources:\n  - "[[Alpha]]"\ntype: entity\n---\nBody.\n');
-    });
-
-    it('rewrites and removes entries in CRLF frontmatter where sources: is not the last key', async () => {
-      const { deps, fake } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        'wiki/entities/Gamma.md': '---\r\nsources:\r\n  - "[[Alpha]]"\r\n  - "[[Beta]]"\r\ntype: entity\r\n---\r\nBody.\r\n',
-        'wiki/entities/Delta.md': '---\r\nsources:\r\n  - "[[Beta]]"\r\ntype: entity\r\n---\r\nBody.\r\n',
-      });
-      expect((await applyManualMerge(deps, await planSources(deps))).status).toBe('merged');
-      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\r\nsources:\r\n  - "[[Alpha]]"\r\ntype: entity\r\n---\r\nBody.\r\n');
-      expect(fake.read('wiki/entities/Delta.md')).toBe('---\r\nsources:\r\n  - "[[Alpha]]"\r\ntype: entity\r\n---\r\nBody.\r\n');
-    });
-
-    it('blocks in the preview, not with "run again", an entry the text step cannot rewrite', async () => {
-      const G = 'wiki/entities/Gamma.md';
-      const { deps, fake, deleted } = setup({
-        [S_TGT]: '# Alpha\n',
-        [S_SRC]: '# Beta\n',
-        [G]: '---\nsources:\n  - "[[Beta|B]]"\n---\nBody.\n',
-      });
-      // The cache reports a form the text does not hold.
-      const cache = fake.metadataCache.getFileCache;
-      fake.metadataCache.getFileCache = f => (f.path === G
-        ? { ...cache(f), frontmatterLinks: [{ key: 'sources.0', link: 'Beta', original: '[[Beta]]' }] }
-        : cache(f));
-      const p = await planSources(deps);
-      expect(p.blockedLinks).toBe(1);
-      expect(p.blockedFiles).toEqual([G]);
-      const result = await applyManualMerge(deps, p);
-      expect(result).toMatchObject({ status: 'not-merged', reason: 'blocked', blockedFiles: [G] });
-      expect(fake.read(S_TGT)).toBe('# Alpha\n');
-      expect(deleted).toEqual([]);
-    });
-  });
-
   it('does not copy the source\'s identity keys into the target, and lists them as dropped (finding 3)', async () => {
     const { deps } = setup({
       [TGT]: '---\ntype: entity\n---\n# Alpha\n',
@@ -1121,6 +969,47 @@ describe('review round 6: headings come from the metadata cache', () => {
     const result = await applyManualMerge(deps, p);
     expect(result.status).toBe('not-merged');
     expect(deleted).toEqual([]);
+  });
+
+  it('refuses, and writes nothing, when the target is edited after the top-of-apply check (round 7, finding 2)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    // The user types in the target after the check, before the write.
+    deps.beforeWrite = () => { fake.write(TGT, '# Alpha\n\nTyped.\n'); };
+    await expect(applyManualMerge(deps, p)).rejects.toThrow(/changed after the preview/);
+    expect(fake.read(TGT)).toBe('# Alpha\n\nTyped.\n');
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Beta]].\n');
+    expect(deleted).toEqual([]);
+  });
+
+  it('keeps the source when it is edited after the preview, before the trash (round 7, finding 2)', async () => {
+    const { deps, fake, deleted } = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n', 'Notes/Gamma.md': 'See [[Beta]].\n' });
+    const p = await plan(deps);
+    const process = deps.vault.process;
+    deps.vault.process = async (file, fn) => {
+      const out = await process(file, fn);
+      fake.write(SRC, '# Beta\n\nText.\n\nMore typed.\n');
+      return out;
+    };
+    const result = await applyManualMerge(deps, p);
+    expect(result.status).toBe('source-not-deleted');
+    expect(deleted).toEqual([]);
+    expect(fake.read(SRC)).toContain('More typed.');
+  });
+
+  it('keeps the link-reduced text of links in notes outside the wiki folder (round 7, finding 4)', async () => {
+    const { deps, fake } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\n## Part\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta#Part]].\n',
+    });
+    const p = await planManualMerge(deps, { sourcePath: SRC, targetPath: TGT, labels: LABELS, today: TODAY, wikiFolder: 'wiki' });
+    expect((await applyManualMerge(deps, p)).status).toBe('merged');
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Part|Beta#Part]].\n');
   });
 
   it('does not block on a link to the source inside a double-backtick span or a comment (minor)', async () => {

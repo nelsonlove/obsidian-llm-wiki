@@ -667,7 +667,7 @@ export const IT_TEXTS = {
     mergeSourceNotDeleted: 'Unita in {target}, ma {source} non è stata spostata nel cestino ({error}).',
     mergeFailed: 'Unione non riuscita: {error}',
     mergeBusy: 'Attendi la fine dell\'acquisizione, del controllo o dell\'unione in corso.',
-    mergeKindMismatch: '{source} e {target} non sono lo stesso tipo di pagina: una pagina della cartella delle fonti si unisce solo con un\'altra pagina di quella cartella.',
+    mergeSourcesPage: '{page} è nella cartella delle fonti. Una pagina fonte registra da dove viene la conoscenza, quindi non viene unita.',
     mergeNoTargets: 'Non c\'è un\'altra pagina del wiki in cui unire.',
     mergeNotWikiPage: 'Questa pagina non è una pagina del wiki, quindi non può essere unita.',
     mergePartialFailure: 'Unita in {target}, ma un passaggio successivo non è riuscito ({error}), quindi {source} è stata mantenuta.',

@@ -658,7 +658,7 @@ export const KO_TEXTS = {
     mergeSourceNotDeleted: '{target}에 병합했지만 {source}을(를) 휴지통으로 옮기지 못했습니다({error}).',
     mergeFailed: '병합 실패: {error}',
     mergeBusy: '진행 중인 수집, 점검 또는 병합이 끝날 때까지 기다리세요.',
-    mergeKindMismatch: '{source}와(과) {target}은(는) 같은 종류의 페이지가 아닙니다. 소스 폴더의 페이지는 그 폴더의 다른 페이지와만 병합할 수 있습니다.',
+    mergeSourcesPage: '{page}은(는) 소스 폴더에 있습니다. 소스 페이지는 지식의 출처를 기록하므로 병합하지 않습니다.',
     mergeNoTargets: '병합할 다른 위키 페이지가 없습니다.',
     mergeNotWikiPage: '이 페이지는 위키 페이지가 아니므로 병합할 수 없습니다.',
     mergePartialFailure: '{target}에 병합했지만 이후 단계가 실패해({error}) {source}은(는) 남겨 두었습니다.',

@@ -586,7 +586,7 @@ export const ZH_HANT_TEXTS = {
     mergeSourceNotDeleted: '已合併到 {target}，但無法將 {source} 移到垃圾桶（{error}）。',
     mergeFailed: '合併失敗：{error}',
     mergeBusy: '請等待目前的攝入、檢查或合併完成。',
-    mergeKindMismatch: '{source} 與 {target} 不是同一種頁面：來源資料夾中的頁面只能與該資料夾中的其他頁面合併。',
+    mergeSourcesPage: '{page} 位於來源資料夾。來源頁面記錄知識的出處，因此不會被合併。',
     mergeNoTargets: '沒有其他可合併到的 Wiki 頁面。',
     mergeNotWikiPage: '此頁面不是 Wiki 頁面，無法合併。',
     mergePartialFailure: '已合併到 {target}，但後續步驟失敗（{error}），因此保留了 {source}。',
