@@ -42,6 +42,21 @@ describe('dissent stubs across wiki folders', () => {
     expect(resolve('Bo Lantern')).toBe('ambiguous');
   });
 
+  // Review of PR #2, round 5, finding 5: a home alias comes before the
+  // other folders' titles.
+  it('a home alias is a match even when two other folders share the title', () => {
+    const resolve = buildStubIdentityResolver(
+      [
+        { path: 'wiki/entities/Ada Quill.md', title: 'Ada Quill', aliases: ['Bo Lantern'] },
+        { path: 'topics/music/entities/Bo Lantern.md', title: 'Bo Lantern' },
+        { path: 'topics/food/entities/Bo Lantern.md', title: 'Bo Lantern' },
+      ],
+      'wiki',
+      ['topics/music', 'topics/food'],
+    );
+    expect(resolve('Bo Lantern')).toBe('match');
+  });
+
   it('no stub is written when the slug is taken in another wiki folder', async () => {
     const existing = new Set(['topics/music/entities/Ada-Quill.md']);
     const written: string[] = [];

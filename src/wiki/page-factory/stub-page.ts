@@ -82,12 +82,16 @@ export function buildStubIdentityResolver(
   return (name: string): StubIdentity => {
     const s = slugify(name, false);
     if (!s) return 'none';
-    const byTitle = lookupName(titles, s);
-    if (byTitle === null) return 'ambiguous';
-    if (byTitle !== undefined) return 'match';
-    const byAlias = lookupName(aliases, s);
-    if (byAlias === null) return 'ambiguous';
-    return byAlias !== undefined ? 'match' : 'none';
+    // Home titles, home aliases, then the other folders' titles and aliases.
+    for (const home of [true, false]) {
+      const byTitle = lookupName(titles, s, home);
+      if (byTitle === null) return 'ambiguous';
+      if (byTitle !== undefined) return 'match';
+      const byAlias = lookupName(aliases, s, home);
+      if (byAlias === null) return 'ambiguous';
+      if (byAlias !== undefined) return 'match';
+    }
+    return 'none';
   };
 }
 

@@ -61,6 +61,19 @@ describe('buildVaultResolver across wiki folders', () => {
     expect(r.content).toBe('See [[entities/bass|bass]].');
   });
 
+  // Review of PR #2, round 5, finding 5: the order is home titles, home
+  // aliases, other titles, other aliases.
+  it('a home alias wins over a title in another wiki folder', () => {
+    const resolve = buildVaultResolver({
+      wikiFolder: 'wiki',
+      pages: [
+        { path: 'topics/music/entities/Low End.md', title: 'Low End', aliases: [] },
+        { path: 'wiki/entities/bass.md', title: 'bass', aliases: ['Low End'] },
+      ],
+    });
+    expect(resolve('Low End')).toBe('entities/bass');
+  });
+
   it('two pages of one name in two other wiki folders stay ambiguous', () => {
     const resolve = buildVaultResolver({
       wikiFolder: 'wiki',

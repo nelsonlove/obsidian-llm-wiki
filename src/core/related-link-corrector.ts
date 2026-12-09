@@ -103,17 +103,28 @@ export function buildVaultResolver(
   return (name: string): string | undefined => {
     const s = slugify(name, false);
     if (!s) return undefined;
-    // An ambiguous title (null) falls through to the aliases, as before.
-    return lookupName(titles, s) ?? lookupName(aliases, s) ?? undefined;
+    // Home titles, home aliases, then the other folders' titles and aliases.
+    // An ambiguous title falls through to the aliases of its tier, as before;
+    // a tier that holds the name ambiguously and resolves nothing stops.
+    for (const home of [true, false]) {
+      const byTitle = lookupName(titles, s, home);
+      if (typeof byTitle === 'string') return byTitle;
+      const byAlias = lookupName(aliases, s, home);
+      if (typeof byAlias === 'string') return byAlias;
+      if (byTitle === null || byAlias === null) return undefined;
+    }
+    return undefined;
   };
 }
 
 /**
  * Names to paths in two tiers: the home wiki folder, then every other wiki
- * folder (`core/wiki-roots.ts`). A name the home folder holds once resolves
- * there, whatever another folder holds: it is ambiguous only by the other
- * folder, and the home page is the wiki's own. Two pages of one name in the
- * same tier stay ambiguous.
+ * folder (`core/wiki-roots.ts`). A caller keeps one for titles and one for
+ * aliases and looks up home titles, home aliases, other titles, other
+ * aliases, in that order. A name the home folder holds once resolves there,
+ * whatever another folder holds: it is ambiguous only by the other folder,
+ * and the home page is the wiki's own. Two pages of one name in the same
+ * tier stay ambiguous.
  */
 export interface NameTiers {
   home: Map<string, string>;
@@ -137,14 +148,11 @@ export function registerName(tiers: NameTiers, raw: string, relPath: string, hom
   into.set(s, relPath);
 }
 
-/** The path for slug `s`: home tier first. `null` when the first tier that
- *  holds it holds it twice; `undefined` when no tier holds it. */
-export function lookupName(tiers: NameTiers, s: string): string | null | undefined {
-  if (tiers.homeClash.has(s)) return null;
-  const home = tiers.home.get(s);
-  if (home) return home;
-  if (tiers.otherClash.has(s)) return null;
-  return tiers.other.get(s);
+/** The path for slug `s` in one tier (home or the other folders): `null`
+ *  when the tier holds it twice, `undefined` when it does not hold it. */
+export function lookupName(tiers: NameTiers, s: string, home: boolean): string | null | undefined {
+  if ((home ? tiers.homeClash : tiers.otherClash).has(s)) return null;
+  return (home ? tiers.home : tiers.other).get(s);
 }
 
 export interface VaultIndex { wikiFolder: string; pages: ExistingPageRef[] }
