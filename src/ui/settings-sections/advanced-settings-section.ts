@@ -74,6 +74,9 @@ export function renderAdvancedSettingsSection(tab: LLMWikiSettingTab, containerE
           tempSettings.lintDedupIncludeSources = undefined;
           // Issue #514: the gate is opt-in; a closed panel means off.
           tempSettings.skipMentionOnlyCandidates = false;
+          // One wiki across several folders: both filing toggles are opt-in.
+          tempSettings.wikiFilingAskMe = false;
+          tempSettings.wikiFilingSampleTitles = false;
         }
         tab.display();
       }));
@@ -242,6 +245,8 @@ export function renderAdvancedSettingsSection(tab: LLMWikiSettingTab, containerE
     .addToggle(toggle => toggle
       .setValue(tempSettings.createStubsForUnresolvableLinks !== false)
       .onChange((value) => { tempSettings.createStubsForUnresolvableLinks = value; }));
+
+  addWikiFilingSettings(containerEl, tab, tempSettings);
 
   // ─── v1.26.0 (#382 item 1, Batch 2): Duplicate detection sub-group ───
   // Sub-heading separates the 3 dedup threshold inputs + 1 dedup scope
@@ -444,4 +449,29 @@ function addImageAnalysisSetting(
     .addToggle(toggle => toggle
       .setValue(tempSettings.analyzeEmbeddedImages === true)
       .onChange((value) => { tempSettings.analyzeEmbeddedImages = value; }));
+}
+
+/**
+ * One wiki across several folders: how a new page is filed. An ingest policy
+ * (where pages get written), not an LLM sampling parameter, so it sits in this
+ * panel; the folder list itself stays in the Wiki tab. Both off by default.
+ */
+function addWikiFilingSettings(
+  containerEl: HTMLElement,
+  tab: LLMWikiSettingTab,
+  tempSettings: LLMWikiSettings,
+): void {
+  new Setting(containerEl)
+    .setName(tab.getText('wikiFilingAskMeName'))
+    .setDesc(tab.getText('wikiFilingAskMeDesc'))
+    .addToggle(toggle => toggle
+      .setValue(tempSettings.wikiFilingAskMe === true)
+      .onChange((value) => { tempSettings.wikiFilingAskMe = value; }));
+
+  new Setting(containerEl)
+    .setName(tab.getText('wikiFilingSampleTitlesName'))
+    .setDesc(tab.getText('wikiFilingSampleTitlesDesc'))
+    .addToggle(toggle => toggle
+      .setValue(tempSettings.wikiFilingSampleTitles === true)
+      .onChange((value) => { tempSettings.wikiFilingSampleTitles = value; }));
 }

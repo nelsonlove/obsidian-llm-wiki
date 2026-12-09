@@ -195,11 +195,12 @@ export function renderWikiFoldersSection(tab: LLMWikiSettingTab, containerEl: HT
         drawRows();
       }));
 
-  renderTestAndFilingToggles(tab, containerEl, rows);
+  renderTestFolder(tab, containerEl, rows);
 }
 
-/** The "test a folder" box and the two filing toggles, under the rows. */
-function renderTestAndFilingToggles(
+/** The "test a folder" box, under the rows. The two filing toggles live in
+ *  the bottom Advanced settings panel (AGENTS.md settings-panel rule). */
+function renderTestFolder(
   tab: LLMWikiSettingTab,
   containerEl: HTMLElement,
   rows: () => WikiFolderRow[],
@@ -220,18 +221,4 @@ function renderTestAndFilingToggles(
       else if (claim.kind === 'reserved') testResultEl.setText(tab.getText('wikiFoldersTestReserved'));
       else testResultEl.setText(tab.getText('wikiFoldersTestNone'));
     }));
-
-  new Setting(containerEl)
-    .setName(tab.getText('wikiFilingAskMeName'))
-    .setDesc(tab.getText('wikiFilingAskMeDesc'))
-    .addToggle(toggle => toggle
-      .setValue(tempSettings.wikiFilingAskMe === true)
-      .onChange(value => { tempSettings.wikiFilingAskMe = value; }));
-
-  new Setting(containerEl)
-    .setName(tab.getText('wikiFilingSampleTitlesName'))
-    .setDesc(tab.getText('wikiFilingSampleTitlesDesc'))
-    .addToggle(toggle => toggle
-      .setValue(tempSettings.wikiFilingSampleTitles === true)
-      .onChange(value => { tempSettings.wikiFilingSampleTitles = value; }));
 }
