@@ -614,7 +614,8 @@ export const PL_TEXTS = {
     mergeNoTargets: 'Nie ma innej strony wiki, z którą można scalić.',
     mergeNotWikiPage: 'Ta strona nie jest stroną wiki, więc nie można jej scalić.',
     mergePartialFailure: 'Scalono z {target}, ale późniejszy krok się nie powiódł ({error}), więc {source} została zachowana.',
-    mergeBlocked: 'Nie scalono: linków do {source} ({count}) nie da się bezpiecznie przepisać ({files}). Zmień ręcznie linki we właściwościach albo poczekaj, aż Obsidian skończy indeksowanie, i scal ponownie. Nic nie zostało zmienione.',
+    mergeBlocked: 'Nie scalono: linków do {source} ({count}) nie da się bezpiecznie przepisać ({files}). Zmień ręcznie linki we właściwościach lub na kanwach albo poczekaj, aż Obsidian skończy indeksowanie, i scal ponownie. Nic nie zostało zmienione.',
+    mergeLinksChanged: 'Nie scalono: linki do {source} ({count}) zmieniły się od podglądu ({files}). Uruchom scalanie ponownie. Nic nie zostało zmienione.',
     noActiveFile: 'Żaden plik nie jest otwarty',
     mdOnlyFile: 'Wczytywać można tylko pliki Markdown',
 

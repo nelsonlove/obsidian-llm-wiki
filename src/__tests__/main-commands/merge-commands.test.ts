@@ -137,14 +137,16 @@ describe('mergePageInto', () => {
     expect(engine.generateIndexFromEngine).not.toHaveBeenCalled();
     expect(notices).toEqual([
       'Not merged: 1 link(s) to wiki/entities/Beta cannot be rewritten safely (Notes/Prop). ' +
-      'Change links in properties by hand, or wait for Obsidian to finish indexing, then merge again. Nothing was changed.',
+      'Change links in properties or canvases by hand, or wait for Obsidian to finish indexing, then merge again. Nothing was changed.',
     ]);
   });
 
   it('refuses to merge a sources page into a non-sources page, and the other way round (round 3, finding 3)', async () => {
     const S = 'wiki/sources/Delta.md';
-    const one = setup({ files: { [S]: '# Delta\n' }, pages: [S, TGT] });
-    await mergePageInto(one.host, S, one.ui(true));
+    const one = setup({ files: { [S]: '# Delta\n', 'wiki/sources/Eps.md': '# Eps\n' }, pages: [S, 'wiki/sources/Eps.md', TGT] });
+    // A picker that ignores the list it was given still cannot cross kinds.
+    const u1: MergeUi = { ...one.ui(true), pickTarget: vi.fn(async () => ({ path: TGT, title: TGT, wikiLink: TGT })) };
+    await mergePageInto(one.host, S, u1);
     expect(one.engine.writeMergedPage).not.toHaveBeenCalled();
     expect(one.notices).toEqual([
       'wiki/sources/Delta and wiki/entities/Alpha are not the same kind of page: a page in the sources folder merges only with another page there.',
@@ -154,6 +156,54 @@ describe('mergePageInto', () => {
     await mergePageInto(two.host, SRC, u);
     expect(u.confirm).not.toHaveBeenCalled();
     expect(two.notices).toHaveLength(1);
+  });
+
+  it('offers only pages of the same kind in the picker (round 4, finding 8)', async () => {
+    const S = 'wiki/sources/Delta.md';
+    const S2 = 'wiki/sources/Eps.md';
+    const { host, ui } = setup({ files: { [S]: '# Delta\n', [S2]: '# Eps\n' }, pages: [SRC, TGT, S, S2] });
+    const u = ui(false);
+    await mergePageInto(host, SRC, u);
+    expect(u.pickTarget).toHaveBeenCalledWith([expect.objectContaining({ path: TGT })]);
+    const v = ui(false, S2);
+    await mergePageInto(host, S, v);
+    expect(v.pickTarget).toHaveBeenCalledWith([expect.objectContaining({ path: S2 })]);
+  });
+
+  it('logs and regenerates the index while it still holds the merge lock (round 4, finding 1)', async () => {
+    const { engine, host, ui } = setup();
+    const held: Record<string, boolean> = {};
+    engine.logLintFix = vi.fn(async () => { held.log = engine.isMerging(); });
+    engine.generateIndexFromEngine = vi.fn(async () => { held.index = engine.isMerging(); });
+    await mergePageInto(host, SRC, ui(true));
+    expect(held).toEqual({ log: true, index: true });
+    expect(engine.isMerging()).toBe(false);
+  });
+
+  it('reports the merge as done when the log or the index write fails, and still tries the other (round 4, finding 1)', async () => {
+    const { fake, engine, host, notices, ui } = setup();
+    engine.logLintFix = vi.fn(async () => { throw new Error('log locked'); });
+    engine.generateIndexFromEngine = vi.fn(async () => { throw new Error('index locked'); });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mergePageInto(host, SRC, ui(true));
+    errors.mockRestore();
+    expect(engine.generateIndexFromEngine).toHaveBeenCalled();
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]].\n');
+    expect(notices).toEqual(['Merged wiki/entities/Beta into wiki/entities/Alpha. Links rewritten: 1.']);
+  });
+
+  it('says the links changed since the preview when a previewed link changed (round 4, finding 5)', async () => {
+    const { fake, engine, host, notices } = setup();
+    const u: MergeUi = {
+      pickTarget: vi.fn(async (pages: WikiPageRef[]) => pages.find(p => p.path === TGT) ?? null),
+      confirm: vi.fn(async () => { fake.write('Notes/Gamma.md', 'See [[Beta|the beta]].\n'); return true; }),
+      notice: (m: string) => { notices.push(m); },
+    };
+    await mergePageInto(host, SRC, u);
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual([
+      'Not merged: 1 link(s) to wiki/entities/Beta changed since the preview (Notes/Gamma). Run the merge again. Nothing was changed.',
+    ]);
   });
 
   it('queues no auto-ingest for a watched note whose links the merge rewrote (round 3, finding 4)', async () => {

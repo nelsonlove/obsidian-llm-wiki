@@ -11,7 +11,13 @@ import { getText } from '../core/i18n';
 import { localDateStamp } from '../core/format';
 import { getSectionLabels } from '../wiki/system-prompts';
 import { applyPageGuard } from '../wiki/page-write-guard';
-import { planManualMerge, applyManualMerge, type ManualMergeDeps, type ManualMergePlan } from '../wiki/manual-merge';
+import {
+  planManualMerge,
+  applyManualMerge,
+  type ManualMergeDeps,
+  type ManualMergePlan,
+  type ManualMergeResult,
+} from '../wiki/manual-merge';
 import { WikiPageSuggestModal, MergePreviewModal } from '../ui/modals/merge-modals';
 import type { LLMWikiSettings, WikiPageRef } from '../types';
 
@@ -62,6 +68,39 @@ export function blockedText(lang: string, source: string, count: number, files: 
   });
 }
 
+/**
+ * Write the log line, then regenerate the index. The target is written by
+ * now, so each step's failure is logged to the console and does not report
+ * the merge as failed, and one failing does not stop the other.
+ */
+async function recordMerge(engine: MergeEngine, source: string, target: string, result: ManualMergeResult): Promise<void> {
+  try {
+    await engine.logLintFix('Manual merge', `- ${source} → ${target}: ${result.status}, ` +
+      `${result.linksRewritten} link(s) rewritten in ${result.filesChanged} file(s)` +
+      (result.stale > 0 ? `, ${result.stale} stale` : '') +
+      (result.error ? `, error: ${result.error}` : ''));
+  } catch (err) {
+    console.error('Manual merge: log update failed', err);
+  }
+  try {
+    await engine.generateIndexFromEngine();
+  } catch (err) {
+    console.error('Manual merge: index update failed', err);
+  }
+}
+
+/**
+ * True when Obsidian's metadata cache has read the file as it is now: its
+ * record's mtime equals the file's. The record table is not public API; when
+ * it or the file's mtime is missing, the cache is trusted as before.
+ */
+function cacheIsCurrent(metadataCache: unknown, file: { path: string }): boolean {
+  const records = (metadataCache as { fileCache?: Record<string, { mtime?: number } | undefined> }).fileCache;
+  const mtime = (file as { stat?: { mtime?: number } }).stat?.mtime;
+  if (!records || typeof records !== 'object' || mtime === undefined) return true;
+  return records[file.path]?.mtime === mtime;
+}
+
 /** The same test the engine's write gate uses for "a wiki content page". */
 const isWikiContentPath = (path: string, wikiFolder: string): boolean =>
   ['entities', 'concepts', 'sources'].some(dir => path.startsWith(`${wikiFolder}/${dir}/`));
@@ -84,7 +123,12 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     ui.notice(getText(lang, 'mergeNotWikiPage'));
     return;
   }
-  const candidates = pages.filter(p => p.path !== sourcePath);
+  // A source page records where knowledge came from, and other pages name it
+  // in `sources:`; an entity or concept page is knowledge. One kind does not
+  // fold into the other, so the picker offers only the same kind.
+  const wikiFolder = host.settings.wikiFolder || 'wiki';
+  const isSourcePage = (path: string): boolean => path.startsWith(`${wikiFolder}/sources/`);
+  const candidates = pages.filter(p => p.path !== sourcePath && isSourcePage(p.path) === isSourcePage(sourcePath));
   if (candidates.length === 0) {
     ui.notice(getText(lang, 'mergeNoTargets'));
     return;
@@ -92,12 +136,6 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
 
   const target = await ui.pickTarget(candidates);
   if (!target) return;
-
-  // A source page records where knowledge came from, and other pages name it
-  // in `sources:`; an entity or concept page is knowledge. One kind does not
-  // fold into the other.
-  const wikiFolder = host.settings.wikiFolder || 'wiki';
-  const isSourcePage = (path: string): boolean => path.startsWith(`${wikiFolder}/sources/`);
   if (isSourcePage(sourcePath) !== isSourcePage(target.path)) {
     ui.notice(fill(getText(lang, 'mergeKindMismatch'), { source: shortName(sourcePath), target: shortName(target.path) }));
     return;
@@ -110,6 +148,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     createOrUpdateFile: (p, c) => engine.writeMergedPage(p, c),
     deleteFile: p => engine.deleteFile(p),
     beforeWrite: p => { engine.notifyExternalWrite(p); },
+    isIndexed: f => cacheIsCurrent(host.app.metadataCache, f),
   };
   const labels = getSectionLabels(host.settings);
 
@@ -139,36 +178,37 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
       return;
     }
 
-    const result = await engine.runMerge(() => applyManualMerge(deps, plan));
-    if (result.status === 'not-merged') {
+    const source = shortName(sourcePath);
+    const targetName = shortName(target.path);
+    // The log and the index are written inside the lock, so an ingest that
+    // waits for the merge does not race them on log.md, index.md or its stage.
+    const result = await engine.runMerge(async () => {
+      const r = await applyManualMerge(deps, plan);
       // Refused before any write: nothing to log or re-index.
-      ui.notice(blockedText(lang, sourcePath, result.stale, result.blockedFiles ?? []));
+      if (r.status !== 'not-merged') await recordMerge(engine, source, targetName, r);
+      return r;
+    });
+    if (result.status === 'not-merged') {
+      ui.notice(result.reason === 'changed'
+        ? fill(getText(lang, 'mergeLinksChanged'), {
+          source, count: result.stale, files: (result.blockedFiles ?? []).map(shortName).join(', ') || '—',
+        })
+        : blockedText(lang, sourcePath, result.stale, result.blockedFiles ?? []));
       return;
     }
     const values = {
-      source: shortName(sourcePath),
-      target: shortName(target.path),
+      source,
+      target: targetName,
       links: result.linksRewritten,
       stale: result.stale,
       error: result.error ?? '',
     };
-    const message =
+    ui.notice(
       result.status === 'merged' ? fill(getText(lang, 'mergeDone'), values)
         : result.status === 'source-kept'
           ? fill(getText(lang, result.error ? 'mergePartialFailure' : 'mergeSourceKept'), values)
-          : fill(getText(lang, 'mergeSourceNotDeleted'), values);
-
-    // The target is written by now; a failed index or log write must not report the merge as failed.
-    try {
-      await engine.logLintFix('Manual merge', `- ${values.source} → ${values.target}: ${result.status}, ` +
-        `${result.linksRewritten} link(s) rewritten in ${result.filesChanged} file(s)` +
-        (result.stale > 0 ? `, ${result.stale} stale` : '') +
-        (result.error ? `, error: ${result.error}` : ''));
-      await engine.generateIndexFromEngine();
-    } catch (err) {
-      console.error('Manual merge: index or log update failed', err);
-    }
-    ui.notice(message);
+          : fill(getText(lang, 'mergeSourceNotDeleted'), values)
+    );
   } catch (err) {
     ui.notice(fill(getText(lang, 'mergeFailed'), { error: err instanceof Error ? err.message : String(err) }));
   }

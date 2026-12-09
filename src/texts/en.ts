@@ -615,7 +615,8 @@ export const EN_TEXTS = {
     mergeNoTargets: 'There is no other wiki page to merge into.',
     mergeNotWikiPage: 'This page is not a wiki page, so it cannot be merged.',
     mergePartialFailure: 'Merged into {target}, but a later step failed ({error}), so {source} was kept.',
-    mergeBlocked: 'Not merged: {count} link(s) to {source} cannot be rewritten safely ({files}). Change links in properties by hand, or wait for Obsidian to finish indexing, then merge again. Nothing was changed.',
+    mergeBlocked: 'Not merged: {count} link(s) to {source} cannot be rewritten safely ({files}). Change links in properties or canvases by hand, or wait for Obsidian to finish indexing, then merge again. Nothing was changed.',
+    mergeLinksChanged: 'Not merged: {count} link(s) to {source} changed since the preview ({files}). Run the merge again. Nothing was changed.',
     noActiveFile: 'No file is currently open',
     mdOnlyFile: 'Only Markdown files can be ingested',
 
