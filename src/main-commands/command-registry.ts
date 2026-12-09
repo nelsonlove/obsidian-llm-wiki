@@ -21,6 +21,7 @@ import { buildIngestStatusBarText, composeStatusBarUpdate } from '../core/status
 import { TEXTS } from '../texts';
 import { HistoryModal } from '../ui/history-modal';
 import { registerWikiGraph } from './graph-commands';
+import { registerMergeCommand } from './merge-commands';
 import { LLMWikiSettingTab } from '../ui/settings';
 
 /** Minimal host interface — only what registerWikiCommands touches. */
@@ -158,6 +159,8 @@ export function registerWikiCommands(plugin: CommandRegistryHost): void {
     name: getText(plugin.settings.language, 'apiKeyMigrateToSecretStorageButton'),
     callback: () => { void plugin.migrateApiKeyToSettings(); },
   });
+
+  registerMergeCommand(plugin);
 
   registerRibbonIcons(plugin, t);
 

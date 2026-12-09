@@ -2191,3 +2191,30 @@
   font-size: var(--font-ui-smaller);
   line-height: 1.45;
 }
+
+/* Manual merge preview (fork feature) */
+.modal.llm-wiki-merge-preview-modal {
+  width: min(80vw, 860px);
+}
+
+.llm-wiki-merge-warning {
+  color: var(--text-warning);
+}
+
+.llm-wiki-merge-preview-content {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 12px;
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.llm-wiki-merge-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-block-start: 16px;
+}
