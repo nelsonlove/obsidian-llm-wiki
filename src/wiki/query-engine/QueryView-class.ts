@@ -62,7 +62,7 @@ import {
 import { appendCustomQueryInstructions, logCustomInstructionsInjectionContext } from './custom-instructions';
 import { renderCustomInstructionsPanel, type CustomInstructionsPanelHandle } from './renderers/custom-instructions-panel';
 import type { RetrievalLabelData } from './types';
-import { getWikiRootPaths, heldWikiRootPaths } from '../../core/wiki-roots';
+import { heldWikiRootPaths } from '../../core/wiki-roots';
 
 export const VIEW_TYPE_QUERY = 'llm-wiki-query-view';
 
@@ -1362,7 +1362,7 @@ export class QueryView extends ItemView {
         relevantPages,
         // Every wiki folder, home first: a page in another folder is read by
         // its full path (`core/wiki-roots.ts`).
-        getWikiRootPaths(this.app, this.plugin.settings),
+        heldWikiRootPaths({ app: this.app, settings: this.plugin.settings, wikiEngine: this.plugin.wikiEngine }),
         reader,
         sectionLabels,
         // #855 fix 6. The retrieval scored the full body; the display shows one
@@ -1480,7 +1480,7 @@ export class QueryView extends ItemView {
 
     return loadRelevantPagesForQuery(
       pageTitles,
-      getWikiRootPaths(this.app, this.plugin.settings),
+      heldWikiRootPaths({ app: this.app, settings: this.plugin.settings, wikiEngine: this.plugin.wikiEngine }),
       this.plugin.wikiEngine,
       sectionLabels,
       // The terms of the retrieval that produced these titles. This method

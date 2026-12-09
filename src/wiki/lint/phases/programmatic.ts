@@ -44,7 +44,7 @@ export async function runProgrammaticPhase(
   const orphans = scanOrphans(input.pageMap, ctx.settings.wikiFolder);
 
   // 3. Tag vocabulary violations
-  const tagViolations = scanTagViolations(input.pageMap, ctx.settings, activeVocabularyLists(ctx.app as never, ctx.settings));
+  const tagViolations = scanTagViolations(input.pageMap, ctx.settings, activeVocabularyLists(ctx.app as never, ctx.settings, ctx));
 
   // 4. Polluted pages
   const allPages = Array.from(input.pageMap.values()).map(({ path, basename }) => ({

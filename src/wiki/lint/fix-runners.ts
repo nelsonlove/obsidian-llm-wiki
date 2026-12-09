@@ -592,7 +592,7 @@ export async function runRetagViolations(
         // the closed form list next to the `Group/Value` view of it; the flat
         // identity types belong to entity and concept pages.
         const validVocab = v.pageType === 'entity' || v.pageType === 'concept'
-          ? activeVocabulary(ctx.app, ctx.settings, v.pageType)
+          ? activeVocabulary(ctx.app, ctx.settings, v.pageType, ctx)
           : [...getActiveSourceTags(ctx.settings), ...domainVocabulary(ctx.app, ctx.settings)];
 
         // #328 Phase 1 follow-up: the active tag vocabulary section is now

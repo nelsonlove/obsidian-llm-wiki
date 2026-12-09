@@ -115,7 +115,7 @@ export async function updateRelatedPage(
   const { frontmatter, body: existingBody } = mergeFrontmatter(
     existingContent,
     sourceSlug ? `sources/${sourceSlug}` : sourceFile.path,
-    incomingTypeTag(ctx.settings, asEntity ? 'entity' : 'concept', newInfo?.type, activeVocabulary(ctx.app as never, ctx.settings, asEntity ? 'entity' : 'concept')),
+    incomingTypeTag(ctx.settings, asEntity ? 'entity' : 'concept', newInfo?.type, activeVocabulary(ctx.app as never, ctx.settings, asEntity ? 'entity' : 'concept', ctx)),
   );
 
   // Issue #131: when the source extracted nothing matching this page, skip the

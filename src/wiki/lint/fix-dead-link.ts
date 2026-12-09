@@ -234,7 +234,7 @@ export async function fixDeadLink(
     ctx.settings,
     ctx.getSchemaContext,
     'lint',
-    activeVocabularyLists(ctx.app, ctx.settings)
+    activeVocabularyLists(ctx.app, ctx.settings, ctx)
   );
   const disableThinking = ctx.settings.disableThinking;
 

@@ -235,7 +235,7 @@ export async function createNewPage(
       pagePath: path,
       // S138: the birth path writes only vocabulary-carried nested values —
       // retained leaks would legitimize themselves via the wiki harvest.
-      domainVocabulary: activeVocabulary(ctx.app as never, ctx.settings, pageType),
+      domainVocabulary: activeVocabulary(ctx.app as never, ctx.settings, pageType, ctx),
     });
     const labels = getSectionLabels(ctx.settings);
     // Re-assert the known section labels before the link corrector runs, so a

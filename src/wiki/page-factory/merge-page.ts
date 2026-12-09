@@ -108,7 +108,7 @@ export async function mergePage(
     const { frontmatter, body: existingBody } = mergeFrontmatter(
       existingContent,
       sourceSlug ? `sources/${sourceSlug}` : sourceFile.path,
-      incomingTypeTag(ctx.settings, pageType, info.type, activeVocabulary(ctx.app as never, ctx.settings, pageType)),
+      incomingTypeTag(ctx.settings, pageType, info.type, activeVocabulary(ctx.app as never, ctx.settings, pageType, ctx)),
       info.domains, // domain axis stage 3 (#568): union the extraction's domain subset
     );
 
@@ -472,7 +472,7 @@ export async function appendToReviewedPage(
     const { frontmatter, body: existingBody } = mergeFrontmatter(
       existingContent,
       sourceSlug ? `sources/${sourceSlug}` : sourceFile.path,
-      incomingTypeTag(ctx.settings, pageKind, info.type, activeVocabulary(ctx.app as never, ctx.settings, pageKind)),
+      incomingTypeTag(ctx.settings, pageKind, info.type, activeVocabulary(ctx.app as never, ctx.settings, pageKind, ctx)),
       info.domains, // domain axis stage 3 (#568): union the extraction's domain subset
     );
 

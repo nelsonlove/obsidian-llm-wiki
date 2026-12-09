@@ -206,6 +206,19 @@ describe('domain-axis — collectWikiVocabulary / collectActiveVocabulary (S138)
     expect(collectActiveVocabulary(app, { watchedFolders: [], wikiFolder: 'wiki' }))
       .toEqual(['Sorte/Vitalparameter']);
   });
+
+  // Review of PR #2, round 7, finding 5: the folders come from the engine's
+  // cache when the caller holds one, not from the settings again.
+  it('takes the wiki folders from the cache the caller holds', () => {
+    const app = fakeApp({
+      'wiki/entities/X.md': ['Sorte/Vitalparameter'],
+      'topics/music/entities/Y.md': ['Thema/Rhythmus'],
+    });
+    const settings = { watchedFolders: [], wikiFolder: 'wiki' };
+    const held = { app, settings, getWikiRoots: () => [{ path: 'wiki' }, { path: 'topics/music' }] };
+    expect(collectActiveVocabulary(app, settings, held))
+      .toEqual(['Sorte/Vitalparameter', 'Thema/Rhythmus']);
+  });
 });
 
 describe('domain-axis — buildDomainContext', () => {

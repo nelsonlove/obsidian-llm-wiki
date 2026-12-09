@@ -52,7 +52,7 @@ export async function linkOrphanPage(
         ctx.settings,
         ctx.getSchemaContext,
         'lint',
-        activeVocabularyLists(ctx.app, ctx.settings)
+        activeVocabularyLists(ctx.app, ctx.settings, ctx)
       ),
       messages: [{ role: 'user', content: prompt }],
       response_format: { type: 'json_object', schema: LinkOrphanSchema },
@@ -69,7 +69,7 @@ export async function linkOrphanPage(
         ctx.settings,
         ctx.getSchemaContext,
         'lint',
-        activeVocabularyLists(ctx.app, ctx.settings)
+        activeVocabularyLists(ctx.app, ctx.settings, ctx)
       ),
       messages: [{ role: 'user', content: prompt }],
       response_format: { type: 'json_object' },

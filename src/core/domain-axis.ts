@@ -21,7 +21,7 @@
 import type { App } from 'obsidian';
 import type { CandidateCoverage, LLMWikiSettings } from '../types';
 import { isInFolderScope } from './folder-scope';
-import { getWikiRootPaths } from './wiki-roots';
+import { heldWikiRootPaths, type WikiRootsSource } from './wiki-roots';
 
 /** The three observations the extraction may report per candidate (types.ts). */
 export const COVERAGE_VALUES: ReadonlySet<string> = new Set<CandidateCoverage>(['defined', 'discussed', 'named']);
@@ -158,11 +158,14 @@ export function collectWikiVocabulary(
 export function collectActiveVocabulary(
   app: App,
   settings: Pick<LLMWikiSettings, 'watchedFolders' | 'wikiFolder' | 'wikiFolderRows'>,
+  /** A caller that holds the wiki folders already computed (the engine's
+   *  cache, `core/wiki-roots.ts`); without it they come from the settings. */
+  held?: WikiRootsSource,
 ): string[] {
   const seen = new Map<string, string>();
   for (const v of collectDomainVocabulary(app, settings.watchedFolders)) seen.set(fold(v), v);
   // With no rows this is the home folder alone, and no folder list is read.
-  const otherRoots = getWikiRootPaths(app, settings).slice(1);
+  const otherRoots = heldWikiRootPaths(held ?? { app, settings }).slice(1);
   for (const v of collectWikiVocabulary(app, settings.wikiFolder, otherRoots)) {
     const k = fold(v);
     if (!seen.has(k)) seen.set(k, v);

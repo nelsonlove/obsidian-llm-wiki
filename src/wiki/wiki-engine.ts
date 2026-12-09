@@ -35,7 +35,7 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
-import { getWikiRoots, plannedPagePath, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot } from '../core/wiki-roots';
+import { getWikiRoots, plannedPagePath, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot, type WikiRootsSource } from '../core/wiki-roots';
 import { applyQueuedAliases, createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
@@ -308,7 +308,7 @@ export class WikiEngine {
       deleteFile: p => this.deleteFile(p),
       tryReadFile: p => this.tryReadFile(p),
       buildSystemPrompt: task =>
-        buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings)),
+        buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings, this.heldRoots())),
       getSectionLabels: () => getSectionLabels(this.settings),
       getExistingWikiPages: () => this.getExistingWikiPages(),
       getSchemaContext: t => this.schemaManager.getSchemaContext(t as SchemaTask),
@@ -442,6 +442,11 @@ export class WikiEngine {
   /** The wiki folders, home first. With no extra rows: the home folder alone. */
   getWikiRootPaths(): string[] {
     return this.getWikiRoots().map(r => r.path);
+  }
+
+  /** This engine as the holder of the wiki-folder cache (`heldWikiRootPaths`). */
+  private heldRoots(): WikiRootsSource {
+    return { app: this.app, settings: this.settings, wikiEngine: this };
   }
 
   /**
@@ -734,7 +739,7 @@ export class WikiEngine {
    * fix-runners. Lint phases call this instead of raw getSchemaContext.
    */
   async buildSystemPrompt(task: SchemaTask): Promise<string | undefined> {
-    return buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings));
+    return buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings, this.heldRoots()));
   }
 
   /**
@@ -2358,7 +2363,7 @@ export class WikiEngine {
           // identity writer's tags do (create/merge/related) — the full
           // vocabulary, not the domains view: `item.type` is an identity
           // value and may be a flat settings term.
-          vocabulary: activeVocabulary(this.app, this.settings),
+          vocabulary: activeVocabulary(this.app, this.settings, undefined, this.heldRoots()),
         },
         stubPlan,
         sourceSlug,

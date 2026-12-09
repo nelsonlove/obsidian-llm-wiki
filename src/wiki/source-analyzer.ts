@@ -1780,7 +1780,7 @@ export class SourceAnalyzer {
    * about the note's own subject, so any user-curated subtype applies).
    */
   private firstActiveTag(target: 'entity' | 'concept'): string {
-    const tags = activeVocabulary(this.ctx.app, this.ctx.settings, target);
+    const tags = activeVocabulary(this.ctx.app, this.ctx.settings, target, this.ctx);
     return tags[0] ?? 'other';
   }
 
@@ -1804,8 +1804,8 @@ export class SourceAnalyzer {
    * leaves the item as extracted, which is exactly today's behaviour.
    */
   private async repairTypesAgainstVocabulary(analysis: SourceAnalysis): Promise<void> {
-    const entityVocab = activeVocabulary(this.ctx.app, this.ctx.settings, 'entity');
-    const conceptVocab = activeVocabulary(this.ctx.app, this.ctx.settings, 'concept');
+    const entityVocab = activeVocabulary(this.ctx.app, this.ctx.settings, 'entity', this.ctx);
+    const conceptVocab = activeVocabulary(this.ctx.app, this.ctx.settings, 'concept', this.ctx);
     // The literal unions on EntityInfo/ConceptInfo predate custom
     // vocabularies; writing a vocabulary term through a string-typed view is
     // what the lemma path does too (`as 'other'` at firstActiveTag's call).
