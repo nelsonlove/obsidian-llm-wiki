@@ -99,13 +99,13 @@ const ALLOWED: Record<string, string> = {
   'wiki/query-engine/pipeline/load-pages.ts:87': 'multiroot',
   'wiki/query-engine/pipeline/load-pages.ts:117': 'multiroot',
   'wiki/query-engine/pipeline/load-pages.ts:124': 'multiroot',
-  'wiki/wiki-engine.ts:434': 'multiroot',
-  'wiki/wiki-engine.ts:435': 'multiroot',
-  'wiki/wiki-engine.ts:436': 'sources',
-  'wiki/wiki-engine.ts:726': 'sources',
-  'wiki/wiki-engine.ts:2435': 'structure',
-  'wiki/wiki-engine.ts:2436': 'structure',
-  'wiki/wiki-engine.ts:3084': 'multiroot',
+  'wiki/wiki-engine.ts:439': 'multiroot',
+  'wiki/wiki-engine.ts:440': 'multiroot',
+  'wiki/wiki-engine.ts:441': 'sources',
+  'wiki/wiki-engine.ts:739': 'sources',
+  'wiki/wiki-engine.ts:2448': 'structure',
+  'wiki/wiki-engine.ts:2449': 'structure',
+  'wiki/wiki-engine.ts:3097': 'multiroot',
 };
 
 function hits(): string[] {

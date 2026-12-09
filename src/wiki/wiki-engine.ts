@@ -202,9 +202,14 @@ export class WikiEngine {
   private filingRun: FilingRunState | undefined;
   /** True while a user-started (interactive) ingest runs. */
   private runInteractive = false;
-  /** Whether the file ingest now running started its filing run (it may
-   *  have joined a conversation save's run instead). */
+  /** Whether the file ingest now running is in a filing run (started or
+   *  joined), so its finally leaves it. */
   private ingestStartedRun = false;
+  /** The callers in the open filing run; it ends when this is back to 0. */
+  private filingRunUsers = 0;
+  /** Settles when the open filing run ends; a caller that may not join waits on it. */
+  private filingRunEnded: Promise<void> = Promise.resolve();
+  private endedFilingRun: () => void = () => {};
   private onProgress: ((message: string) => void) | null;
   private onDone: ((report: IngestReport) => void) | null;
   /**
@@ -474,21 +479,29 @@ export class WikiEngine {
     this.filingRun = { ...createFilingRunState(), roots: this.getWikiRoots() };
   }
 
-  /** Start a filing run, or join the one open now (a file ingest and a
-   *  conversation save may overlap). True when this call started it: only
-   *  the starter sets the run's interactive flag, and only it ends the run
-   *  (`closeFilingRun`). */
-  private openFilingRun(interactive: boolean): boolean {
-    if (this.filingRun) return false;
+  /** Join the filing run open now, or start one (a file ingest and a
+   *  conversation save may overlap). Every caller counts; the run ends when
+   *  the last one leaves (`closeFilingRun`). The starter sets the run's
+   *  interactive flag. A caller that may not ask (a watcher or auto-maintain
+   *  ingest) never joins: it waits for the open run to end, so "ask me"
+   *  never opens for its pages. True once the caller is in a run. */
+  private async openFilingRun(interactive: boolean): Promise<boolean> {
+    while (this.filingRun && !interactive) await this.filingRunEnded;
+    this.filingRunUsers += 1;
+    if (this.filingRun) return true;
     this.startFilingRun();
+    this.filingRunEnded = new Promise(resolve => { this.endedFilingRun = resolve; });
     this.runInteractive = interactive;
     return true;
   }
 
-  private closeFilingRun(started: boolean): void {
-    if (!started) return;
+  private closeFilingRun(opened: boolean): void {
+    if (!opened) return;
+    this.filingRunUsers = Math.max(0, this.filingRunUsers - 1);
+    if (this.filingRunUsers > 0) return;
     this.endFilingRun();
     this.runInteractive = false;
+    this.endedFilingRun();
   }
 
   /** This engine as the holder of the wiki-folder cache (`heldWikiRootPaths`). */
@@ -2259,7 +2272,7 @@ export class WikiEngine {
     this.ctx.granularity = resolveGranularity(this.settings, ingestModeOf(opts?.batchCtx));
     // The filing step's run state: wiki folders computed once, fresh claims;
     // or the run of a conversation save that is open now, joined.
-    this.ingestStartedRun = this.openFilingRun(opts?.interactive === true || opts?.userStarted === true);
+    this.ingestStartedRun = await this.openFilingRun(opts?.interactive === true || opts?.userStarted === true);
 
     // Setup cancellation support
     // v1.25.0 PR3 follow-up #7 (Bug C): AbortController / onIngestionStart
@@ -3051,9 +3064,9 @@ export class WikiEngine {
     // One filing run for the conversation's pages, as a file ingest has: the
     // folders computed once, one claim per name, the queued aliases. The user
     // started it from the query view, so the filing step may ask. Nothing
-    // stops a save during a file ingest: then it joins that run, and leaves
-    // it for that ingest to end.
-    const started = this.openFilingRun(true);
+    // stops a save during a file ingest: then it joins that run, and the run
+    // ends when the last of the two leaves.
+    const started = await this.openFilingRun(true);
     try {
       return await this.conversationIngestor.ingestConversation(history);
     } finally {

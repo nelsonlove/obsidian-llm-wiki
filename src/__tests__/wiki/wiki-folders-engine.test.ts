@@ -125,6 +125,7 @@ describe('wiki folders through the engine', () => {
     // During a file ingest it joins that run and does not end it.
     const fileRun = { claims: new Map() };
     engine.filingRun = fileRun;
+    (engine as unknown as { filingRunUsers: number }).filingRunUsers = 1;
     await expect(h.engine.ingestConversation({ messages: [] })).rejects.toThrow('model down');
     expect(seen[1].run).toBe(fileRun);
     expect(engine.filingRun).toBe(fileRun);
@@ -147,7 +148,12 @@ describe('wiki folders through the engine', () => {
       return { h, engine: h.engine as unknown as Engine };
     };
 
-    it('a save during an ingest joins its run and leaves it open', async () => {
+    const ticks = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
+
+    // Last fix on PR #2: the run counts its callers and ends when the last
+    // one leaves; a caller that may not ask (a watcher or auto-maintain
+    // ingest) never joins a run, so "ask me" never opens for its pages.
+    it('a save during a watcher ingest joins its run, which stays not interactive and survives the save', async () => {
       const { h, engine } = harness();
       const seen: Array<{ run: unknown; interactive: boolean }> = [];
       engine.conversationIngestor.ingestConversation = async () => {
@@ -164,13 +170,12 @@ describe('wiki folders through the engine', () => {
       };
       await h.engine.ingestSource(note());
       expect(seen).toHaveLength(2);
-      expect(seen[0].run).toBeDefined();
-      expect(seen[1].run).toBe(seen[0].run);
-      expect(seen[0].interactive).toBe(false);
+      expect(seen[0]).toEqual({ run: seen[1].run, interactive: false });
+      expect(seen[1].run).toBeDefined();
       expect(engine.filingRun).toBeUndefined();
     });
 
-    it('an ingest during a save joins its run and leaves it open', async () => {
+    it('a watcher ingest during a save waits for the save to end, then runs its own run', async () => {
       const { h, engine } = harness();
       const seen: Array<{ run: unknown; interactive: boolean }> = [];
       const plan = engine.planPageSet.bind(h.engine);
@@ -178,18 +183,52 @@ describe('wiki folders through the engine', () => {
         seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
         return plan(...a);
       };
+      let saveRun: unknown;
+      let ingest: Promise<unknown> = Promise.resolve();
       engine.conversationIngestor.ingestConversation = async () => {
-        const saveRun = engine.filingRun;
-        await h.engine.ingestSource(note());
-        seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
-        expect(seen[0].run).toBe(saveRun);
+        saveRun = engine.filingRun;
+        ingest = h.engine.ingestSource(note());
+        await ticks();
+        expect(seen).toHaveLength(0);
+        expect(engine.filingRun).toBe(saveRun);
         return {};
       };
       await h.engine.ingestConversation({ messages: [] });
-      expect(seen).toHaveLength(2);
+      await ingest;
+      expect(seen).toHaveLength(1);
       expect(seen[0].run).toBeDefined();
-      expect(seen[1]).toEqual({ run: seen[0].run, interactive: true });
-      expect(seen[0].interactive).toBe(true);
+      expect(seen[0].run).not.toBe(saveRun);
+      expect(seen[0].interactive).toBe(false);
+      expect(engine.filingRun).toBeUndefined();
+      expect(engine.runInteractive).toBe(false);
+    });
+
+    it('a user ingest during a save joins its run, which ends only when both have left', async () => {
+      const { h, engine } = harness();
+      let release = (): void => {};
+      const held = new Promise<void>(r => { release = r; });
+      const seen: Array<{ run: unknown; interactive: boolean }> = [];
+      const plan = engine.planPageSet.bind(h.engine);
+      engine.planPageSet = async (...a: unknown[]) => {
+        seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
+        await held;
+        return plan(...a);
+      };
+      let saveRun: unknown;
+      let ingest: Promise<unknown> = Promise.resolve();
+      engine.conversationIngestor.ingestConversation = async () => {
+        saveRun = engine.filingRun;
+        ingest = h.engine.ingestSource(note(), { userStarted: true });
+        await ticks();
+        return {};
+      };
+      await h.engine.ingestConversation({ messages: [] });
+      // The save has ended; the ingest is still in its run.
+      expect(seen).toEqual([{ run: saveRun, interactive: true }]);
+      expect(engine.filingRun).toBe(saveRun);
+      expect(engine.runInteractive).toBe(true);
+      release();
+      await ingest;
       expect(engine.filingRun).toBeUndefined();
       expect(engine.runInteractive).toBe(false);
     });
