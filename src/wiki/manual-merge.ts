@@ -248,12 +248,10 @@ export async function planManualMerge(
     for (const r of refs) {
       const spec = internalSpec(r);
       const replacement = rebuildReference(r.ref, spec);
-      if (replacement === null) unparsed++;
-      else {
-        produced.push(replacement);
-        if (!r.subpath) producedForPage.push(replacement);
-        if (replacement !== r.ref.original) edits.push(r.editTo(replacement, tableVariant(r.ref, spec, replacement)));
-      }
+      if (replacement === null) { unparsed++; continue; }
+      produced.push(replacement);
+      if (!r.subpath) producedForPage.push(replacement);
+      if (replacement !== r.ref.original) edits.push(r.editTo(replacement, tableVariant(r.ref, spec, replacement)));
     }
     const result = applyEditsToText(text, edits);
     // The headings are found by line, so a link edit must not move a line.
@@ -275,12 +273,9 @@ export async function planManualMerge(
     const base = norm(titleOf(linkpath));
     return base === norm(sourceTitle) || base === norm(titleOf(targetPath));
   };
-  // A same-page link in a page's own list is a relation of that page
-  // (`[[#Background]]`), unless the rewrite above made it from a link to the
-  // source: in the target any such link, in the source one to the page itself.
-  // A source link to the target is left as written, and `isSelf` drops it.
-  const madeBySelfLink = (item: string, from: string): boolean =>
-    (from === targetPath ? targetEdited.produced : sourceEdited.producedForPage).some(r => item.includes(r));
+  // A page's own `[[#Heading]]` item stays unless the rewrite made it: in the
+  // target from any link to the source, in the source from one to the page itself.
+  const madeBySelfLink = (item: string, from: string): boolean => (from === targetPath ? targetEdited.produced : sourceEdited.producedForPage).some(r => item.includes(r));
   const keyOf = (item: string, kind: RelationKind, from: string): string | null => {
     const link = /^\s*[-*+]\s+!?\[\[([^\]|#]*)/.exec(item);
     if (kind === 'mentionsInSource' || !link) return `text:${item.trim()}`;
