@@ -60,6 +60,14 @@ describe('globToRegExp', () => {
 });
 
 describe('compileWikiFolderRow', () => {
+  // Review of PR #2, round 5, finding 9: slashes alone name no folder.
+  it('an all-slashes value is empty for every row type', () => {
+    for (const type of ['folder', 'glob', 'regex'] as const) {
+      expect(compileWikiFolderRow(row(type, '///'))).toEqual({ ok: false, error: 'empty' });
+      expect(compileWikiFolderRow(row(type, ' / '))).toEqual({ ok: false, error: 'empty' });
+    }
+  });
+
   it('a folder row matches exactly that folder, trailing slash ignored', () => {
     const c = compileWikiFolderRow(row('folder', 'notes/music/'));
     expect(c.ok).toBe(true);

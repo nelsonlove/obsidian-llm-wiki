@@ -88,10 +88,10 @@ export function globToRegExp(glob: string): RegExp {
 /** Compile one row. An invalid row reports its error and matches nothing. */
 export function compileWikiFolderRow(row: WikiFolderRow): CompiledWikiFolderRow {
   const raw = typeof row.value === 'string' ? row.value : '';
-  if (raw.trim().length === 0) return { ok: false, error: 'empty' };
+  // Whitespace or slashes alone name no folder, whatever the row type.
+  if (normalizeFolderPath(raw).length === 0) return { ok: false, error: 'empty' };
   if (row.type === 'folder') {
     const target = normalizeFolderPath(raw);
-    if (target.length === 0) return { ok: false, error: 'empty' };
     return { ok: true, test: p => normalizeFolderPath(p) === target };
   }
   if (row.type === 'glob') {
