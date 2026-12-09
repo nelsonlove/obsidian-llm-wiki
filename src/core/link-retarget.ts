@@ -366,9 +366,13 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\
 function removeSourcesEntry(part: string, original: string): string | null {
   const quoted = `(["']?)${escapeRegExp(original)}\\1`;
   const forms = [
-    new RegExp(`\\r?\\n[ \\t]*-[ \\t]*${quoted}[ \\t]*(?=\\r?\\n|$)`),
-    new RegExp(`${quoted}[ \\t]*,[ \\t]*`),
-    new RegExp(`[ \\t]*,[ \\t]*${quoted}`),
+    // A block item, with a trailing `# comment`; the line break before it
+    // goes too. A CRLF line keeps its `\r` when it ends the region.
+    new RegExp(`\\r?\\n[ \\t]*-[ \\t]*${quoted}(?:[ \\t]+#[^\\r\\n]*)?[ \\t]*(?=\\r?\\n|\\r?$)`),
+    // A flow element, on one line or over several: the comma and the space
+    // or line break after it (or, for the last element, before it) go too.
+    new RegExp(`${quoted}[ \\t]*,\\s*`),
+    new RegExp(`\\s*,\\s*${quoted}`),
   ];
   for (const form of forms) {
     if (form.test(part)) return part.replace(form, '');

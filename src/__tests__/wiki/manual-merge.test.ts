@@ -895,3 +895,105 @@ describe('review round 4', () => {
     });
   });
 });
+
+describe('review round 5', () => {
+  describe('sources: entries in other forms (finding 1)', () => {
+    const S_SRC = 'wiki/sources/Beta.md';
+    const S_TGT = 'wiki/sources/Alpha.md';
+    const planSources = (deps: ManualMergeDeps) => planManualMerge(deps, {
+      sourcePath: S_SRC, targetPath: S_TGT, labels: LABELS, today: TODAY, rewriteSourcesLinks: true,
+    });
+
+    it('removes an entry from a flow list written over several lines', async () => {
+      const { deps, fake } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        'wiki/entities/Gamma.md': '---\nsources: [\n  "[[Alpha]]",\n  "[[Beta]]"\n]\n---\nBody.\n',
+        'wiki/entities/Delta.md': '---\nsources: [\n  "[[Beta]]",\n  "[[Alpha]]"\n]\n---\nBody.\n',
+      });
+      const p = await planSources(deps);
+      expect(p.blockedLinks).toBe(0);
+      expect((await applyManualMerge(deps, p)).status).toBe('merged');
+      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources: [\n  "[[Alpha]]"\n]\n---\nBody.\n');
+      expect(fake.read('wiki/entities/Delta.md')).toBe('---\nsources: [\n  "[[Alpha]]"\n]\n---\nBody.\n');
+    });
+
+    it('removes a block list entry that carries a trailing comment', async () => {
+      const { deps, fake } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Alpha]]"\n  - "[[Beta]]"  # the old page\ntype: entity\n---\nBody.\n',
+      });
+      expect((await applyManualMerge(deps, await planSources(deps))).status).toBe('merged');
+      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources:\n  - "[[Alpha]]"\ntype: entity\n---\nBody.\n');
+    });
+
+    it('rewrites and removes entries in CRLF frontmatter where sources: is not the last key', async () => {
+      const { deps, fake } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        'wiki/entities/Gamma.md': '---\r\nsources:\r\n  - "[[Alpha]]"\r\n  - "[[Beta]]"\r\ntype: entity\r\n---\r\nBody.\r\n',
+        'wiki/entities/Delta.md': '---\r\nsources:\r\n  - "[[Beta]]"\r\ntype: entity\r\n---\r\nBody.\r\n',
+      });
+      expect((await applyManualMerge(deps, await planSources(deps))).status).toBe('merged');
+      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\r\nsources:\r\n  - "[[Alpha]]"\r\ntype: entity\r\n---\r\nBody.\r\n');
+      expect(fake.read('wiki/entities/Delta.md')).toBe('---\r\nsources:\r\n  - "[[Alpha]]"\r\ntype: entity\r\n---\r\nBody.\r\n');
+    });
+
+    it('blocks in the preview, not with "run again", an entry the text step cannot rewrite', async () => {
+      const G = 'wiki/entities/Gamma.md';
+      const { deps, fake, deleted } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        [G]: '---\nsources:\n  - "[[Beta|B]]"\n---\nBody.\n',
+      });
+      // The cache reports a form the text does not hold.
+      const cache = fake.metadataCache.getFileCache;
+      fake.metadataCache.getFileCache = f => (f.path === G
+        ? { ...cache(f), frontmatterLinks: [{ key: 'sources.0', link: 'Beta', original: '[[Beta]]' }] }
+        : cache(f));
+      const p = await planSources(deps);
+      expect(p.blockedLinks).toBe(1);
+      expect(p.blockedFiles).toEqual([G]);
+      const result = await applyManualMerge(deps, p);
+      expect(result).toMatchObject({ status: 'not-merged', reason: 'blocked', blockedFiles: [G] });
+      expect(fake.read(S_TGT)).toBe('# Alpha\n');
+      expect(deleted).toEqual([]);
+    });
+  });
+
+  it('does not copy the source\'s identity keys into the target, and lists them as dropped (finding 3)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ntype: entity\n---\n# Alpha\n',
+      [SRC]: '---\ntype: entity\ntitle: Beta page\nuid: b-123\ncolor: blue\n---\n# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    const fm = p.mergedContent.slice(0, p.mergedContent.indexOf('\n---', 3));
+    expect(fm).not.toContain('title:');
+    expect(fm).not.toContain('uid:');
+    expect(fm).toContain('color: blue');
+    expect(p.droppedFrontmatter.map(d => d.key)).toEqual(['title', 'uid']);
+  });
+
+  it('turns the source\'s links to the target into same-page links, and drops a link with no section (finding 4)', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n## Intro\n\nHi.\n',
+      [SRC]: '# Beta\n\nSee [[Alpha]], [[Alpha|the alpha]], ![[Alpha#Intro]], [[Alpha#Intro|intro]], [a](Alpha.md) and ![[Alpha]].\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('See Alpha, the alpha, [[#Intro]], [[#Intro|intro]], a and Alpha.');
+    expect(p.blockedLinks).toBe(0);
+  });
+
+  it('flattens a nested link through headings that clamp at H6 (finding 5)', async () => {
+    const { deps, fake } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\n##### Deep\n\n###### Deeper\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta#Deep#Deeper]] and [[Beta#Deep]].\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('###### Deep\n\n###### Deeper');
+    await applyManualMerge(deps, p);
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta#Deeper]] and [[Alpha#Deep]].\n');
+  });
+});

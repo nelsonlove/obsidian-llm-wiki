@@ -174,6 +174,9 @@ const HEADING_RE = /^(#{1,6})[ \t]+(.+?)[ \t]*$/;
 /** A top-level `key:`: double-quoted, single-quoted, or plain (no `:` or `#` in it). */
 const TOP_KEY_RE = /^(?:"([^"]*)"|'([^']*)'|([^\s"'#:][^:#]*?))[ \t]*:(?=\s|$)/;
 
+/** Keys that name a page itself, not its content: the source's are never copied to the target. */
+const IDENTITY_KEYS = new Set(['title', 'uid', 'id', 'permalink', 'slug']);
+
 const norm = (s: string): string => s.trim().toLowerCase();
 const titleOf = (path: string): string => (path.split('/').pop() ?? path).replace(/\.md$/i, '');
 
@@ -205,10 +208,8 @@ export async function planManualMerge(
   const sourceScan = headingsOf(splitFrontmatter(toLf(sourceOriginal)).body);
   const firstH1 = sourceScan.findIndex(h => h.level === 1);
   const sourceH1 = firstH1 >= 0 ? sourceScan[firstH1].text : null;
-  const nestedSourceHeadings = sourceScan
-    .filter((h, i) => i !== firstH1)
-    .filter(h => !(h.level === 2 && relationLabels.has(norm(h.text))))
-    .map(h => h.text);
+  const movedHeadings = sourceScan.filter((h, i) => i !== firstH1 && !(h.level === 2 && relationLabels.has(norm(h.text))));
+  const nestedSourceHeadings = movedHeadings.map(h => h.text);
 
   // Only the section name itself must be unique: a nested heading that the
   // target also has is reached through a nested anchor (`#Section#Notes`).
@@ -216,7 +217,9 @@ export async function planManualMerge(
   const collision = targetKeys.has(norm(sourceTitle));
   const sectionName = collision ? uniqueMergedName(sourceTitle, targetKeys) : sourceTitle;
 
-  const mapSubpath = subpathMapper({ sourceH1, nestedSourceHeadings, relationLabels, targetKeys, sectionName });
+  const mapSubpath = subpathMapper({
+    sourceH1, nestedSourceHeadings, relationLabels, targetKeys, sectionName, flatten: headingsCollapse(movedHeadings),
+  });
 
   // Links inside the two pages, rewritten in memory from the current cache:
   // the target's links to the source, and the source's links to itself,
@@ -249,7 +252,8 @@ export async function planManualMerge(
     return { text: toLf(result.text), stale: result.stale + unparsed };
   };
   const targetEdited = rewriteInternal(targetOriginal, targetPath);
-  const sourceEdited = rewriteInternal(sourceOriginal, sourcePath, relocatedLinks(deps, sourcePath, targetPath));
+  const sourceEdited = rewriteInternal(sourceOriginal, sourcePath,
+    sourceBodyLinks(deps, sourcePath, targetPath, relationSectionTest(sourceOriginal, relationLabels)));
 
   // Body.
   const target = splitFrontmatter(targetEdited.text);
@@ -299,7 +303,7 @@ export async function planManualMerge(
   const internalStale = Math.max(targetEdited.stale + sourceEdited.stale, leftInMerged) + other.unhandled;
   if (targetEdited.stale > 0 || leftInMerged > 0) blockedFiles.add(targetPath);
   if (sourceEdited.stale > 0) blockedFiles.add(sourcePath);
-  const outside = await linksOutsideTheCache(deps, sourcePath, targetPath);
+  const outside = await linksOutsideTheCache(deps, sourcePath, targetPath, sourcesEdits);
   for (const f of outside.files) blockedFiles.add(f);
 
   return {
@@ -331,18 +335,42 @@ function subpathMapper(o: {
   relationLabels: ReadonlyMap<string, RelationKind>;
   targetKeys: ReadonlySet<string>;
   sectionName: string;
+  /** Two source heading levels land on one level in the merged page. */
+  flatten: boolean;
 }): (subpath: string) => string {
   return subpath => {
     if (subpath.startsWith('#^')) return subpath;
-    const first = subpath.slice(1).split('#')[0];
+    const parts = subpath.slice(1).split('#');
+    const first = parts[0];
     // Relation sections are merged into the target's own top-level sections.
     if (o.relationLabels.has(norm(first))) return subpath;
+    // A nested anchor through headings that now share a level no longer
+    // resolves; the last heading, under the new section, does.
+    if (o.flatten && parts.length > 1) return `#${o.sectionName}#${parts[parts.length - 1]}`;
     if (o.sourceH1 !== null && norm(first) === norm(o.sourceH1) && !o.nestedSourceHeadings.some(h => norm(h) === norm(first))) {
       // The source's H1 is dropped; its anchor is now the new section.
       return `#${o.sectionName}${subpath.slice(1 + first.length)}`;
     }
     return o.targetKeys.has(norm(first)) ? `#${o.sectionName}${subpath}` : subpath;
   };
+}
+
+/** The level a source heading gets under the new section: one deeper, at least H3, at most H6. */
+const mergedLevel = (level: number): number => Math.min(6, Math.max(3, level + 1));
+
+/**
+ * True when two different levels among the source's moved headings get the
+ * same merged level (a second H1 and an H2 both become H3; an H5 and an H6
+ * both become H6), so a nested anchor through them stops resolving.
+ */
+function headingsCollapse(headings: readonly HeadingLine[]): boolean {
+  const byMerged = new Map<number, Set<number>>();
+  for (const h of headings) {
+    const set = byMerged.get(mergedLevel(h.level)) ?? new Set<number>();
+    set.add(h.level);
+    byMerged.set(mergedLevel(h.level), set);
+  }
+  return [...byMerged.values()].some(levels => levels.size > 1);
 }
 
 /** The edits to other notes, and what blocks the merge there. */
@@ -394,17 +422,25 @@ function entryNamesEither(deps: ManualMergeDeps, sourcePath: string, targetPath:
  * - in a note the cache has not indexed as it is now: its text is read, and
  *   a link to the source in it blocks the merge until Obsidian catches up.
  *   The source and the target themselves must be indexed.
+ * - in `sources:`: an entry the cache reports but the text step cannot
+ *   rewrite in the file as it is now (a form it does not know). The cache
+ *   gives these entries no offsets, so the text is the check.
  */
 async function linksOutsideTheCache(
   deps: ManualMergeDeps,
   sourcePath: string,
-  targetPath: string
+  targetPath: string,
+  sourcesEdits: readonly SourcesEdit[]
 ): Promise<{ count: number; files: string[] }> {
   let count = 0;
   const files = new Set<string>();
   const add = (path: string, n: number): void => {
     if (n > 0) { count += n; files.add(path); }
   };
+  for (const [path, edits] of groupByFile(sourcesEdits)) {
+    const text = await deps.tryReadFile(path);
+    add(path, text === null ? edits.length : applySourcesEditsToText(text, edits).stale);
+  }
   for (const file of deps.vault.getFiles?.() ?? []) {
     if (!/\.canvas$/i.test(file.path)) continue;
     const text = await deps.tryReadFile(file.path);
@@ -442,6 +478,79 @@ function canvasLinksTo(deps: ManualMergeDeps, json: string, canvasPath: string, 
 }
 
 const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
+
+/** The edits to the source's own body, before the same-page rewrite: relocated links and links to the target. */
+function sourceBodyLinks(
+  deps: ManualMergeDeps,
+  sourcePath: string,
+  targetPath: string,
+  inRelationSection: (offset: number) => boolean
+): { edits: ReferenceEdit[]; stale: number } {
+  const relocated = relocatedLinks(deps, sourcePath, targetPath);
+  const toTarget = linksToTarget(deps, sourcePath, targetPath, inRelationSection);
+  return { edits: [...relocated.edits, ...toTarget.edits], stale: relocated.stale + toTarget.stale };
+}
+
+/**
+ * A test for "this offset of `text` lies in one of the plugin's relation
+ * sections" (a level-2 heading with a relation label, up to the next heading
+ * of level 1 or 2). Their items are merged by link, so they are left alone.
+ */
+function relationSectionTest(text: string, relationLabels: ReadonlyMap<string, RelationKind>): (offset: number) => boolean {
+  const ranges: Array<[number, number]> = [];
+  let open: number | null = null;
+  let inFence = false;
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    if (FENCE_RE.test(line)) inFence = !inFence;
+    const m = inFence ? null : HEADING_RE.exec(line.replace(/\r$/, ''));
+    if (m && m[1].length <= 2) {
+      if (open !== null) ranges.push([open, offset]);
+      open = m[1].length === 2 && relationLabels.has(norm(m[2])) ? offset : null;
+    }
+    offset += line.length + 1;
+  }
+  if (open !== null) ranges.push([open, text.length]);
+  return at => ranges.some(([start, end]) => at >= start && at < end);
+}
+
+/**
+ * Links in the source's body to the target. Once the body is in the target
+ * they point at the page they stand in: one with a `#subpath` becomes a
+ * same-page link (an embed of the page into itself becomes a link), and one
+ * with no subpath gives way to its text, since a link to the page itself
+ * goes nowhere.
+ */
+function linksToTarget(
+  deps: ManualMergeDeps,
+  sourcePath: string,
+  targetPath: string,
+  inRelationSection: (offset: number) => boolean
+): { edits: ReferenceEdit[]; stale: number } {
+  const edits: ReferenceEdit[] = [];
+  let stale = 0;
+  for (const r of referencesInFileTo(deps, sourcePath, targetPath) ?? []) {
+    // A relation item that names the target is dropped as a self item later.
+    if (!r.linkpath || inRelationSection(r.ref.position.start.offset)) continue;
+    if (!r.subpath) {
+      edits.push(r.editTo(displayText(r.ref.original, r.linkpath)));
+      continue;
+    }
+    const spec: RebuildSpec = { linkpath: '', anchor: r.subpath, dropEmbed: true, inTable: r.inTable };
+    const replacement = rebuildReference(r.ref, spec);
+    if (replacement === null) stale++;
+    else edits.push(r.editTo(replacement, tableVariant(r.ref, spec, replacement)));
+  }
+  return { edits, stale };
+}
+
+/** What a link shows: its alias or link text, else the title of its destination. */
+function displayText(original: string, linkpath: string): string {
+  const wiki = /^!?\[\[[^\]|]*?(?:\\?\|([^\]]*))?\]\]$/.exec(original);
+  const md = /^!?\[([^\]]*)\]\(/.exec(original);
+  const shown = wiki ? wiki[1] : md ? md[1] : undefined;
+  return shown && shown.trim() ? shown : titleOf(linkpath);
+}
 
 /**
  * Links in the source's body that resolve differently once the body is in the
@@ -551,24 +660,16 @@ export async function applyManualMerge(
   for (const f of [...links.unpairedFiles, ...sources.unpairedFiles]) changedFiles.add(f);
   const propertyLinks = countFrontmatterLinksTo(deps, plan.sourcePath);
   for (const f of propertyLinks.files) blockedFiles.add(f);
-  const outside = await linksOutsideTheCache(deps, plan.sourcePath, plan.targetPath);
+  // Also checks, on the text, that each `sources:` entry can be rewritten.
+  const outside = await linksOutsideTheCache(deps, plan.sourcePath, plan.targetPath, sources.matched);
   for (const f of outside.files) blockedFiles.add(f);
-
-  // A `sources:` entry has no offsets: check now, on the text, that each one
-  // can be replaced, so a mismatch refuses before the target is written.
-  let sourcesStale = 0;
-  for (const [path, edits] of groupByFile(sources.matched)) {
-    const text = await deps.tryReadFile(path);
-    const check = text === null ? { stale: edits.length } : applySourcesEditsToText(text, edits);
-    if (check.stale > 0) { sourcesStale += check.stale; changedFiles.add(path); }
-  }
 
   // #825: a link that cannot be rewritten would go dead with the source, so
   // the source would be kept. Known now, before any write: refuse, rather
   // than write the target and leave the text on both pages. A link that only
   // changed since the preview needs a new preview, not a fix: its own reason.
   const blocked = plan.internalStale + propertyLinks.count + outside.count + fresh.unhandled + freshSources.unhandled;
-  const changed = links.unpaired + sources.unpaired + sourcesStale;
+  const changed = links.unpaired + sources.unpaired;
   if (blocked + changed > 0) {
     const reason = blocked > 0 ? 'blocked' : 'changed';
     const files = reason === 'blocked' ? new Set([...blockedFiles, ...changedFiles]) : changedFiles;
@@ -682,7 +783,7 @@ function prepareSourceBody(body: string, relationLabels: ReadonlyMap<string, Rel
       if (level === 1 && !droppedH1) { droppedH1 = true; continue; }
       const kind = level === 2 ? relationLabels.get(norm(m[2])) : undefined;
       if (kind) { inRelation = kind; continue; }
-      if (!inRelation) { lines.push(`${'#'.repeat(Math.min(6, Math.max(3, level + 1)))} ${m[2]}`); continue; }
+      if (!inRelation) { lines.push(`${'#'.repeat(mergedLevel(level))} ${m[2]}`); continue; }
     }
     if (inRelation) relationLines.push(line);
     else lines.push(line);
@@ -961,7 +1062,9 @@ function unionFrontmatter(
     if (CANONICAL_FRONTMATTER_KEYS.has(key)) continue;
     const tLines = tGroups.get(key);
     if (!tLines) {
-      passthrough.push(...lines);
+      // A key that names the source page itself would rename the target.
+      if (IDENTITY_KEYS.has(key)) dropped.push({ key, sourceValue: shownValue(s[key], lines) });
+      else passthrough.push(...lines);
       continue;
     }
     // A nested map or a block scalar (`desc: |`) parses to '' or '|' on both

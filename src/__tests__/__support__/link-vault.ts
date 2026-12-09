@@ -95,7 +95,7 @@ function fencedLineRanges(content: string): Array<[number, number]> {
 
 /** The length of a leading `---` frontmatter block, or 0. */
 function frontmatterEnd(content: string): number {
-  const m = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(content);
+  const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(content);
   return m ? m[0].length : 0;
 }
 
