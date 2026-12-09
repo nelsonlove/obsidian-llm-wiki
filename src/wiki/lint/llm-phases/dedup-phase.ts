@@ -34,7 +34,7 @@ import type { LLMClient } from '../../../types';
 import type { LintPhaseContext, DuplicateResult, ScannerPage } from '../types';
 import { DedupResultLLMSchema } from '../../../llm-sdk/output-schemas';
 import { callLlm } from '../../../core/llm-dispatch';
-import { getWikiRootPaths } from '../../../core/wiki-roots';
+import { heldWikiRootPaths } from '../../../core/wiki-roots';
 import {
   TOKENS_LINT_DEDUP_LLM,
   NOTICE_RATE_LIMIT,
@@ -665,7 +665,7 @@ async function runDedupChunks(
 
     // A pair may hold a page in another wiki folder (`core/wiki-roots.ts`);
     // the folders are computed once per chunk, not twice per pair.
-    const wikiRoots = getWikiRootPaths(ctx.app, ctx.settings);
+    const wikiRoots = heldWikiRootPaths(ctx);
     for (let resultIdx = 0; resultIdx < results.length; resultIdx++) {
       const result = results[resultIdx];
       // v1.24.0: capture the real batch number via the closure. `batchNum`

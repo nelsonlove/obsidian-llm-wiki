@@ -15,7 +15,7 @@ import { isLocalNoKeyProvider } from '../core/local-no-key-provider';
 import { resolveProviderApiKey } from '../llm-sdk/provider-api-key-resolver';
 import type { LLMClient } from '../types';
 import { isIngestableSource } from '../core/folder-scope';
-import { getWikiRootPaths, getWikiContentFolders } from '../core/wiki-roots';
+import { heldWikiRootPaths, heldWikiContentFolders } from '../core/wiki-roots';
 import { makeUserIgnorePredicate } from '../core/user-ignore';
 import { localDateStamp } from '../core/format';
 import { persistedSettings } from '../types/settings';
@@ -164,7 +164,8 @@ export class AutoMaintainManager {
     // holds no state, and a missing API yields "nothing is excluded".
     const isUserIgnored = makeUserIgnorePredicate(this.app.metadataCache);
     // Every wiki folder is plugin output, not a source (`core/wiki-roots.ts`).
-    const wikiFolders = getWikiRootPaths(this.app, this.settings);
+    // Asked per vault event, so the engine's cached folders are used.
+    const wikiFolders = heldWikiRootPaths({ app: this.app, settings: this.settings, wikiEngine: this.wikiEngine });
     return this.settings.watchedFolders.some(folder => {
       const trimmed = folder.replace(/\/+$/, '');
       return isIngestableSource(
@@ -526,7 +527,7 @@ export class AutoMaintainManager {
     // fixing. Module-function shape matches Phase 3 (findIncompletePages /
     // cleanIncompletePages in src/core/incomplete-page-cleaner.ts).
     const sourcesPreserveCase = this.settings.slugCase === 'preserve';
-    const otherContentFolders = getWikiContentFolders(this.app, this.settings).slice(1);
+    const otherContentFolders = heldWikiContentFolders({ app: this.app, settings: this.settings, wikiEngine: this.wikiEngine }).slice(1);
     const { filesCleaned: sourcesFilesCleaned, entriesCleaned: sourcesEntriesCleaned } =
       await normalizeSourcesInFolder(this.app, wikiFolder, sourcesPreserveCase, otherContentFolders);
 

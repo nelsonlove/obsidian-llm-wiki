@@ -6,7 +6,7 @@ import { buildSystemPrompt, getSectionLabels } from '../system-prompts';
 import { parseJsonResponse } from '../../core/json';
 import { cleanWikiIndex, normalizeLLMPath } from '../../core/prompt-builders';
 import { resolveModelForTask } from '../../core/model-resolver';
-import { getWikiRootPaths } from '../../core/wiki-roots';
+import { heldWikiRootPaths } from '../../core/wiki-roots';
 import {
   buildOrphanLinkPrompt,
   validateOrphanLinkTarget,
@@ -87,7 +87,7 @@ export async function linkOrphanPage(
   const orphanSpellings = orphanLinkSpellings(orphanPath, ctx.settings.wikiFolder);
 
   // Every wiki folder: the index lists pages from all of them (`core/wiki-roots.ts`).
-  const wikiRoots = getWikiRootPaths(ctx.app, ctx.settings);
+  const wikiRoots = heldWikiRootPaths(ctx);
   for (const related of result.related_pages) {
     // Defense: normalize any hardcoded "wiki/" prefix from LLM response
     related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder, wikiRoots);
