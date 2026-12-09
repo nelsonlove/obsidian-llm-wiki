@@ -278,6 +278,53 @@ describe('filing — several wiki folders', () => {
     expect(reads).not.toContain('topics/music/entities/Saxophone.md');
   });
 
+  // Review of PR #2, round 5, finding 1: a wiki folder without entities/ yet
+  // gets it before the page is written there.
+  it('makes the picked folder\'s entities/ when it is missing', async () => {
+    const { ctx } = makeCtx({ rows: [musicRow], pages: [somePage], reply: '{"match": false, "path": null, "folder": "topics/music"}' });
+    const made: string[] = [];
+    (ctx as { app: unknown }).app = {
+      vault: {
+        getMarkdownFiles: () => [],
+        getAbstractFileByPath: () => null,
+        createFolder: async (p: string) => { made.push(p); },
+      },
+    };
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+    expect(made).toEqual(['topics/music/entities']);
+  });
+
+  it('a folder that already exists is not an error', async () => {
+    const { ctx } = makeCtx({
+      rows: [musicRow], pages: [somePage], run: createFilingRunState(),
+      reply: '{"match": false, "path": null, "folder": "topics/music"}',
+    });
+    (ctx as { app: unknown }).app = {
+      vault: {
+        getMarkdownFiles: () => [],
+        getAbstractFileByPath: () => null,
+        createFolder: async () => { throw new Error('Folder already exists.'); },
+      },
+    };
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+  });
+
+  it('a folder the index already has is not made again', async () => {
+    const { ctx } = makeCtx({ rows: [musicRow], pages: [somePage], reply: '{"match": false, "path": null, "folder": "topics/music"}' });
+    const made: string[] = [];
+    (ctx as { app: unknown }).app = {
+      vault: {
+        getMarkdownFiles: () => [],
+        getAbstractFileByPath: (p: string) => (p === 'topics/music/entities' ? { path: p } : null),
+        createFolder: async (p: string) => { made.push(p); },
+      },
+    };
+    await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(made).toEqual([]);
+  });
+
   // Review of PR #2, round 4, finding 3: an index that answers `undefined`
   // for a missing path does not make the path exist.
   it('a vault index that answers undefined for a missing file finds nothing there', async () => {
@@ -523,5 +570,33 @@ describe('classification moves stay inside the page\'s own folder', () => {
     const r = await resolvePagePath(ctx, 'Swing', 'concept', 'A rhythm feel.');
     expect(renamed).toEqual([['topics/music/entities/Swing.md', 'topics/music/concepts/Swing.md']]);
     expect(r.path).toBe('topics/music/concepts/Swing.md');
+  });
+
+  // Review of PR #2, round 5, finding 1: the move's target folder is made
+  // first when the other wiki folder has no concepts/ yet.
+  it('makes the target folder before the move', async () => {
+    const files = { 'topics/music/entities/Swing.md': '---\ntitle: Swing\n---\n# Swing' };
+    const steps: string[] = [];
+    const { ctx } = makeCtx({
+      rows: [musicRow],
+      files,
+      pages: [{ path: 'topics/music/entities/Swing.md', title: 'Swing', wikiLink: '' }],
+      reply: '{"match": true, "path": "topics/music/entities/Swing.md", "classification": "concept", "folder": "wiki"}',
+    });
+    (ctx as { app: unknown }).app = {
+      vault: {
+        getMarkdownFiles: () => [],
+        getAbstractFileByPath: (p: string) => (p in files ? { path: p } : null),
+        createFolder: async (p: string) => { steps.push(`mkdir ${p}`); },
+      },
+      fileManager: {
+        renameFile: async (f: { path: string }, to: string) => {
+          steps.push(`move ${to}`);
+          await ctx.createOrUpdateFile(to, (await ctx.tryReadFile(f.path)) ?? '');
+        },
+      },
+    };
+    await resolvePagePath(ctx, 'Swing', 'concept', 'A rhythm feel.');
+    expect(steps.slice(0, 2)).toEqual(['mkdir topics/music/concepts', 'move topics/music/concepts/Swing.md']);
   });
 });

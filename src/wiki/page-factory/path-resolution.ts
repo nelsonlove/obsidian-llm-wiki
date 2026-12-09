@@ -438,7 +438,8 @@ export async function resolvePagePath(
   // computes them once.
   const run = ctx.getFilingRun?.();
   const roots = run?.roots ?? ctx.getWikiRoots?.() ?? getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
-  if (!run || roots.length <= 1) return resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
+  if (roots.length <= 1) return resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
+  if (!run) return withPageFolder(ctx, resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource));
 
   // Several folders: the page factory resolves pages in parallel, and two
   // names with one slug would each be filed on their own, possibly in two
@@ -459,10 +460,43 @@ export async function resolvePagePath(
       return { path };
     }
   }
-  const result = resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
+  const result = withPageFolder(ctx, resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource));
   run.claims.set(key, result.then(r => r.path, () => null));
   run.claimNames?.set(key, name);
   return result;
+}
+
+/**
+ * Make the folder of the resolved page when the vault does not have it yet.
+ * Only the home folder is made at startup (`ensureWikiStructure`); another
+ * wiki folder may have no entities/ or concepts/ until its first page, and
+ * `vault.create` does not make a missing folder. "Already exists" (a
+ * parallel page, or an index that lags) is not an error.
+ */
+async function withPageFolder(
+  ctx: PathResolutionContext,
+  pending: Promise<ResolvedPathResult>,
+): Promise<ResolvedPathResult> {
+  const result = await pending;
+  if (result.path !== null) await ensureFolderOf(ctx, result.path);
+  return result;
+}
+
+/** Make the folder that holds `path` when the vault does not have it. */
+async function ensureFolderOf(ctx: PathResolutionContext, path: string): Promise<void> {
+  const cut = path.lastIndexOf('/');
+  if (cut <= 0) return;
+  const folder = path.slice(0, cut);
+  const vault = (ctx.app as {
+    vault?: { getAbstractFileByPath?: (p: string) => unknown; createFolder?: (p: string) => Promise<unknown> };
+  } | null)?.vault;
+  if (typeof vault?.createFolder !== 'function') return;
+  if (typeof vault.getAbstractFileByPath === 'function' && vault.getAbstractFileByPath(folder) != null) return;
+  try {
+    await vault.createFolder(folder);
+  } catch {
+    // Already there: made by a page resolved in parallel, or not yet indexed.
+  }
 }
 
 async function resolveOnce(
@@ -780,6 +814,8 @@ async function applyClassificationDecision(
     return pagePath;
   }
 
+  // Another wiki folder may have no concepts/ (or entities/) yet.
+  await ensureFolderOf(ctx, newPath);
   await rename.call(app.fileManager, file, newPath);
   // The rename already happened, so the move is a durable change to the vault:
   // report it before any read or write below can fail and swallow it (#677).
