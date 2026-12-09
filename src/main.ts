@@ -45,7 +45,7 @@ import { IngestQueue } from './core/ingest-queue';
 import { decideProgressDisplay, noticeWithStage, ProgressScope } from './core/progress-notification';
 import { WikiEngine } from './wiki/wiki-engine';
 import { QueryView, VIEW_TYPE_QUERY } from './wiki/query-engine';
-import { IngestReportModal, ConfirmModal } from './ui/modals';
+import { IngestReportModal, ConfirmModal, FilingConfirmModal } from './ui/modals';
 import { SchemaManager } from './schema/schema-manager';
 import { AutoMaintainManager } from './schema/auto-maintain';
 
@@ -152,6 +152,25 @@ export class LLMWikiPlugin extends Plugin {
         body: getText(lang, 'reingestConfirmBody').replace('{filename}', file.basename),
         confirmText: getText(lang, 'reingestConfirmYes'),
         cancelText: getText(lang, 'reingestConfirmNo'),
+        onChoice: resolve,
+      }).open();
+    });
+
+    // "Ask me" filing (one wiki across several folders): the engine asks only
+    // when the `wikiFilingAskMe` setting is on, and opens one modal at a time.
+    this.wikiEngine.onConfirmFiling = (request) => new Promise<string | null>((resolve) => {
+      const lang = this.settings.language;
+      new FilingConfirmModal(this.app, {
+        pick: request.pick,
+        folders: request.folders,
+        texts: {
+          title: getText(lang, 'wikiFilingModalTitle'),
+          body: getText(lang, 'wikiFilingModalDesc')
+            .replace('{type}', request.pageType)
+            .replace('{name}', request.name),
+          suggested: getText(lang, 'wikiFilingModalSuggested'),
+          confirm: getText(lang, 'wikiFilingModalConfirm'),
+        },
         onChoice: resolve,
       }).open();
     });

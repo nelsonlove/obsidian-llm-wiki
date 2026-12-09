@@ -15,5 +15,6 @@ export { ConfirmModal } from './ConfirmModal-class';
 export { LintReportModal } from './LintReportModal-class';
 export { IngestReportModal } from './IngestReportModal-class';
 export { MultiFileSuggestModal } from './MultiFileSuggestModal-class';
+export { FilingConfirmModal } from './FilingConfirmModal-class';
 
 export type { LintFixCallbacks, LintCounts } from './types';

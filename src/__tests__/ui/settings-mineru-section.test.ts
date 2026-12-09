@@ -53,6 +53,9 @@ vi.mock('obsidian', () => {
 
 vi.mock('../../ui/history-modal', () => ({ HistoryModal: class {} }));
 vi.mock('../../ui/tag-chip-input', () => ({ TagChipInputComponent: class {} }));
+// The wiki folders block renders into a real container; this test hands an
+// empty object and checks only the MinerU row.
+vi.mock('../../ui/settings-sections/wiki-folders-section', () => ({ renderWikiFoldersSection: () => undefined }));
 
 import { renderWikiConfigSection } from '../../ui/settings-sections/wiki-config-section';
 

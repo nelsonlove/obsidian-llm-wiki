@@ -78,7 +78,10 @@ export class LLMWikiSettingTab extends PluginSettingTab {
     this.plugin = plugin;
     this.tempSettings = {
       ...plugin.settings,
-      watchedFolders: [...(plugin.settings.watchedFolders || [])]
+      watchedFolders: [...(plugin.settings.watchedFolders || [])],
+      // Rows are objects: copy each, so an edit in the tab never reaches
+      // plugin.settings (or DEFAULT_SETTINGS) before the commit.
+      wikiFolderRows: (plugin.settings.wikiFolderRows ?? []).map(r => ({ ...r })),
     };
   }
 
@@ -119,6 +122,7 @@ export class LLMWikiSettingTab extends PluginSettingTab {
     this.plugin.settings = {
       ...this.tempSettings,
       watchedFolders: [...(this.tempSettings.watchedFolders || [])],
+      wikiFolderRows: (this.tempSettings.wikiFolderRows ?? []).map(r => ({ ...r })),
       thinkingControlCache: this.plugin.settings.thinkingControlCache,
     };
     return true;

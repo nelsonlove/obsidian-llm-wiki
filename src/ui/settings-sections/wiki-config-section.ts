@@ -38,6 +38,7 @@ import { HistoryModal } from '../history-modal';
 import { TagChipInputComponent } from '../tag-chip-input';
 import { setSettingsVisible } from '../settings-helpers';
 import { renderGranularitySection } from './granularity-section';
+import { renderWikiFoldersSection } from './wiki-folders-section';
 
 export function renderWikiConfigSection(tab: LLMWikiSettingTab, containerEl: HTMLElement): void {
   const { tempSettings } = tab;
@@ -53,6 +54,9 @@ export function renderWikiConfigSection(tab: LLMWikiSettingTab, containerEl: HTM
       .setPlaceholder(tab.getText('wikiFolderPlaceholder'))
       .setValue(tempSettings.wikiFolder)
       .onChange((value) => { tempSettings.wikiFolder = value; }));
+
+  // More wiki folders, beside the home folder above (one wiki, several folders).
+  renderWikiFoldersSection(tab, containerEl);
 
   let mineruTokenSetting: Setting | null = null;
   new Setting(containerEl)
