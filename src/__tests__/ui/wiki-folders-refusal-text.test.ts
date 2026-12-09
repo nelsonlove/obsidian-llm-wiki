@@ -29,6 +29,12 @@ describe('wiki folders: refusal text', () => {
     ])).toBe('.obsidian is not added: it is in the Obsidian config folder (+2)');
   });
 
+  // Review of PR #2, round 5, finding 8: a path is put in as it is.
+  it('puts a path with $ patterns or a placeholder in as it is', () => {
+    expect(refusedStatusText(getText, [{ path: 'a$&b/{reason}', reason: 'home' }]))
+      .toBe('a$&b/{reason} is not added: it is the home wiki folder, inside it, or a parent of it');
+  });
+
   it('no refused folder, no text', () => {
     expect(refusedStatusText(getText, [])).toBe('');
   });

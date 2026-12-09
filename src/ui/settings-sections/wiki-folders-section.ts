@@ -23,6 +23,7 @@ import { AbstractInputSuggest, App, Setting, TFolder } from 'obsidian';
 import type { LLMWikiSettingTab } from '../settings';
 import type { WikiFolderRow } from '../../types';
 import type { TEXTS } from '../../texts';
+import { fillText } from '../../core/i18n';
 import {
   claimingRow,
   listVaultFolders,
@@ -49,9 +50,7 @@ export function refusedStatusText(getText: GetText, refused: ReadonlyArray<{ pat
   const [first] = refused;
   if (!first) return '';
   const more = refused.length > 1 ? ` (+${refused.length - 1})` : '';
-  return getText('wikiFoldersRefused')
-    .replace('{path}', first.path)
-    .replace('{reason}', getText(REASON_KEYS[first.reason])) + more;
+  return fillText(getText('wikiFoldersRefused'), { path: first.path, reason: getText(REASON_KEYS[first.reason]) }) + more;
 }
 
 /** What the "test a folder" box says for a claim. Rows are numbered from 2:
@@ -59,12 +58,13 @@ export function refusedStatusText(getText: GetText, refused: ReadonlyArray<{ pat
 export function claimText(getText: GetText, claim: RowClaim): string {
   switch (claim.kind) {
     case 'home': return getText('wikiFoldersTestHome');
-    case 'row': return getText('wikiFoldersTestRow').replace('{n}', String(claim.index + 2));
+    case 'row': return fillText(getText('wikiFoldersTestRow'), { n: String(claim.index + 2) });
     case 'reserved': return getText('wikiFoldersTestReserved');
     case 'refused':
-      return getText('wikiFoldersTestRefused')
-        .replace('{n}', String(claim.index + 2))
-        .replace('{reason}', getText(REASON_KEYS[claim.reason]));
+      return fillText(getText('wikiFoldersTestRefused'), {
+        n: String(claim.index + 2),
+        reason: getText(REASON_KEYS[claim.reason]),
+      });
     default: return getText('wikiFoldersTestNone');
   }
 }
@@ -141,7 +141,7 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
   // The home folder is row one. Its path is edited in the field above; here
   // it only takes a description.
   new Setting(containerEl)
-    .setName(tab.getText('wikiFoldersHomeRow').replace('{path}', tempSettings.wikiFolder))
+    .setName(fillText(tab.getText('wikiFoldersHomeRow'), { path: tempSettings.wikiFolder }))
     .addText(text => text
       .setPlaceholder(tab.getText('wikiFoldersDescPlaceholder'))
       .setValue(tempSettings.wikiHomeDescription ?? '')
@@ -169,14 +169,15 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
         statusEl.removeClass('llm-wiki-folder-row-error');
         if (!preview.ok) {
           statusEl.addClass('llm-wiki-folder-row-error');
-          statusEl.setText(tab.getText('wikiFoldersInvalid').replace('{error}', preview.error));
+          statusEl.setText(fillText(tab.getText('wikiFoldersInvalid'), { error: preview.error }));
         } else {
           const more = preview.count > preview.sample.length ? ', …' : '';
           const matched = preview.count === 0
             ? tab.getText('wikiFoldersMatchNone')
-            : tab.getText('wikiFoldersMatchCount')
-              .replace('{count}', String(preview.count))
-              .replace('{sample}', preview.sample.join(', ') + more);
+            : fillText(tab.getText('wikiFoldersMatchCount'), {
+              count: String(preview.count),
+              sample: preview.sample.join(', ') + more,
+            });
           // Why a matched folder is not a wiki folder, when one is not.
           const refused = refusedStatusText(key => tab.getText(key), preview.refused);
           statusEl.setText(refused ? `${matched}. ${refused}` : matched);

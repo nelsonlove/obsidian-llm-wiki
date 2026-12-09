@@ -7,13 +7,18 @@
 // then keeps the model's pick).
 
 import { App, Modal, Setting } from 'obsidian';
-import { getText } from '../../core/i18n';
+import { fillText, getText } from '../../core/i18n';
 
 /** The modal's body: the page's name and its type, both in the user's
  *  language (the type label is the one the ingest report uses). */
 export function filingConfirmBody(language: string, pageType: 'entity' | 'concept', name: string): string {
   const type = getText(language, pageType === 'entity' ? 'ingestItemTypeEntity' : 'ingestItemTypeConcept');
-  return getText(language, 'wikiFilingModalDesc').replace('{type}', type).replace('{name}', name);
+  return fillText(getText(language, 'wikiFilingModalDesc'), { type, name });
+}
+
+/** The dropdown label of the model's pick; `template` contains `{path}`. */
+export function suggestedLabel(template: string, path: string): string {
+  return fillText(template, { path });
 }
 
 export interface FilingConfirmTexts {
@@ -67,7 +72,7 @@ export class FilingConfirmModal extends Modal {
     new Setting(this.contentEl)
       .addDropdown(dropdown => {
         for (const folder of folders) {
-          dropdown.addOption(folder, folder === pick ? texts.suggested.replace('{path}', folder) : folder);
+          dropdown.addOption(folder, folder === pick ? suggestedLabel(texts.suggested, folder) : folder);
         }
         dropdown.setValue(pick).onChange(value => { this.choice = value; });
       })

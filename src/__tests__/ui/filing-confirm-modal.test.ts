@@ -3,7 +3,7 @@
 // asks many times does not pile listeners on one signal.
 
 import { describe, it, expect, vi } from 'vitest';
-import { FilingConfirmModal, filingConfirmBody } from '../../ui/modals/FilingConfirmModal-class';
+import { FilingConfirmModal, filingConfirmBody, suggestedLabel } from '../../ui/modals/FilingConfirmModal-class';
 
 function makeModal(signal: AbortSignal) {
   const onChoice = vi.fn();
@@ -49,5 +49,18 @@ describe('filingConfirmBody', () => {
       .toBe('Das Modell schlägt einen Wiki-Ordner für die neue Seite „Saxophon“ (Entität) vor.');
     expect(filingConfirmBody('fr', 'concept', 'Swing'))
       .toBe('Le modèle propose un dossier wiki pour la nouvelle page « Swing » (Concept).');
+  });
+
+  // Review of PR #2, round 5, finding 8: a name is put in as it is, not as a
+  // replacement pattern.
+  it('puts a name with $ patterns or a placeholder in as it is', () => {
+    expect(filingConfirmBody('en', 'entity', 'A $& B {type}'))
+      .toBe('The model suggests a wiki folder for the new Entity page "A $& B {type}".');
+  });
+});
+
+describe('FilingConfirmModal suggested label', () => {
+  it('puts a folder path with $ patterns in as it is', () => {
+    expect(suggestedLabel('{path} (suggested)', "topics/$'x")).toBe("topics/$'x (suggested)");
   });
 });

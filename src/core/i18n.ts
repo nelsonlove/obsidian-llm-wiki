@@ -1,5 +1,16 @@
 import { TEXTS } from '../texts';
 
+/**
+ * Put each `{key}` of `vars` into `template` in one pass. A value is put in
+ * as it is: `$&` or `$'` in a page name or a folder path is not a
+ * replacement pattern, and a value that holds another `{key}` is not filled
+ * again. A `{key}` not in `vars` is left as it is.
+ */
+export function fillText(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{([A-Za-z]+)\}/g, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : whole);
+}
+
 // Type-safe i18n accessor. Falls back to EN_TEXTS when key is missing in target language.
 export function getText<K extends keyof typeof TEXTS.en>(
   language: string,
