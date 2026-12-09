@@ -104,7 +104,7 @@ const ALLOWED: Record<string, string> = {
   'wiki/wiki-engine.ts:706': 'sources',
   'wiki/wiki-engine.ts:2415': 'structure',
   'wiki/wiki-engine.ts:2416': 'structure',
-  'wiki/wiki-engine.ts:3076': 'multiroot',
+  'wiki/wiki-engine.ts:3067': 'multiroot',
 };
 
 function hits(): string[] {

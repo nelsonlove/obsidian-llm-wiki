@@ -43,10 +43,8 @@ describe('wiki folders through the engine', () => {
     });
     await h.engine.generateIndexFromEngine();
     const index = h.files.get('wiki/index.md')!;
-    // Review of PR #2, round 8, finding 1: with another root, a home page is
-    // linked by its full vault path, so the suffix match cannot pick the
-    // other root's page of the same name.
-    expect(index).toContain('- [[wiki/entities/alpha|alpha]] - Alpha summary.');
+    // Review of PR #2, round 9, item 1: home pages keep the home-relative form.
+    expect(index).toContain('- [[entities/alpha|alpha]] - Alpha summary.');
     expect(index).toContain('- [[topics/music/entities/beta|beta]] - Beta summary.');
     expect(index).toContain('- [[topics/music/concepts/gamma|gamma]] - Gamma summary.');
     expect(h.files.has('topics/music/index.md')).toBe(false);
@@ -60,21 +58,31 @@ describe('wiki folders through the engine', () => {
     ]);
   });
 
-  // Review of PR #2, round 8, finding 1: every page write qualifies the
-  // plugin's home-relative links when there is more than one root; with one
-  // root the content is written byte for byte.
-  it('a page write links home pages by full path only when there is another root', async () => {
+  // Review of PR #2, round 9, item 1: the write path does not rewrite links.
+  // With one root or two, log.md and a page are written byte for byte, and
+  // the run's co-citation graph keys the home page as `entities/alpha`.
+  it('a write keeps its links as written, with one wiki folder or two', async () => {
     const body = '# P\n\nSee [[entities/alpha|Alpha]] and [[sources/s]].\n';
-    const one = createWikiEngineHarness({ files: baseFiles });
-    await one.engine.createOrUpdateFile('wiki/notes/p.md', body);
-    expect(one.files.get('wiki/notes/p.md')).toBe(body);
+    for (const rows of [undefined, [{ id: 'r1', type: 'folder' as const, value: 'topics/music' }]]) {
+      const h = createWikiEngineHarness({ files: baseFiles, settings: rows ? { wikiFolderRows: rows } : {} });
+      await h.engine.createOrUpdateFile('wiki/log.md', body);
+      expect(h.files.get('wiki/log.md')).toBe(body);
+      await h.engine.createOrUpdateFile('wiki/notes/p.md', body);
+      expect(h.files.get('wiki/notes/p.md')).toBe(body);
+    }
+  });
 
-    const two = createWikiEngineHarness({
+  it('a page written with two wiki folders keeps its co-citation edge to the home page', async () => {
+    const h = createWikiEngineHarness({
       files: baseFiles,
       settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
     });
-    await two.engine.createOrUpdateFile('wiki/notes/p.md', body);
-    expect(two.files.get('wiki/notes/p.md')).toBe('# P\n\nSee [[wiki/entities/alpha|Alpha]] and [[sources/s]].\n');
+    const engine = h.engine as unknown as {
+      coCitationRun: { key: object; graph: ReturnType<typeof buildCoCitationGraph>; paths: Set<string> } | null;
+    };
+    engine.coCitationRun = { key: {}, graph: buildCoCitationGraph({ edges: new Map() } as never), paths: new Set(['entities/alpha']) };
+    await h.engine.createOrUpdateFile('wiki/concepts/theta.md', page('Theta', 'See [[entities/alpha|Alpha]].'));
+    expect(engine.coCitationRun.graph.outgoing.get('concepts/theta')).toEqual(['entities/alpha']);
   });
 
   // Review of PR #2, round 8, finding 3: a run takes the wiki folders from
@@ -260,8 +268,7 @@ describe('wiki folders through the engine', () => {
     await h.engine.repointLinksAfterRun(['wiki/sources/session.md', 'topics/music/entities/delta.md', 'wiki/entities/alpha.md']);
     const summary = h.files.get('wiki/sources/session.md')!;
     expect(summary).toContain('- [[topics/music/entities/delta|delta]]');
-    // Round 8, finding 1: the rewrite qualifies the home page's link.
-    expect(summary).toContain('- [[wiki/entities/alpha|alpha]]');
+    expect(summary).toContain('- [[entities/alpha|alpha]]');
   });
 
   // Review of PR #2, round 8, finding 1: a summary written with the full

@@ -356,29 +356,12 @@ export function rootOf(path: string, roots: readonly string[]): string | null {
  * in another root keep their full vault path (`topics/music/entities/x`).
  * The `.md` suffix is dropped.
  *
- * Given the roots, and more than one: every page keeps its full vault path.
- * Obsidian resolves `[[entities/x]]` by suffix, so with another root holding
- * `entities/x.md` the home-relative form can land on that page instead. With
- * one root (or no roots given) the form is the home-relative one, unchanged.
+ * Readers also accept a home page by its full vault path (`wiki/entities/x`),
+ * the form a link written by hand may take.
  */
-export function wikiRelPath(vaultPath: string, homeFolder: string, roots?: readonly string[]): string {
+export function wikiRelPath(vaultPath: string, homeFolder: string): string {
   const noExt = vaultPath.endsWith('.md') ? vaultPath.slice(0, -3) : vaultPath;
-  if (roots && roots.length > 1) return noExt;
   return stripHomePrefix(noExt, homeFolder);
-}
-
-/**
- * The page's links in the form `wikiRelPath` gives with more than one root:
- * a home-relative `[[entities/x]]` or `[[concepts/x]]` (the plugin's form for
- * a home page) gains the home folder in front, so Obsidian's suffix match
- * cannot land it on `<other root>/entities/x.md`. `sources/` links and links
- * that already carry a folder are left alone. The caller applies it only when
- * there is more than one root.
- */
-export function qualifyHomeLinks(content: string, homeFolder: string): string {
-  const home = normalizeFolderPath(homeFolder);
-  if (home.length === 0 || !content.includes('[[')) return content;
-  return content.replace(/\[\[(entities|concepts)\//g, (_m, sub: string) => `[[${home}/${sub}/`);
 }
 
 /**
