@@ -131,12 +131,15 @@ export interface FilingRunState {
   /** Same-type, same-slug names resolved in this run: the first one's path,
    *  so two pages resolved in parallel do not land in two folders. */
   claims: Map<string, Promise<string | null>>;
+  /** The name each claim was first made for, so another spelling reusing
+   *  the claim is added to the page as an alias. */
+  claimNames?: Map<string, string>;
   /** The `wiki-folder:` answer per source note, read once. */
   sourceFolders: Map<string, string | null>;
 }
 
 export function createFilingRunState(): FilingRunState {
-  return { claims: new Map(), sourceFolders: new Map() };
+  return { claims: new Map(), claimNames: new Map(), sourceFolders: new Map() };
 }
 
 /** A new page the filing step put in the home folder for want of a pick. */
@@ -445,10 +448,21 @@ export async function resolvePagePath(
   const earlier = run.claims.get(key);
   if (earlier) {
     const path = await earlier;
-    if (path !== null) return { path };
+    if (path !== null) {
+      // Another spelling of the same name ("Hi Hat" after "Hi-Hat"): keep it
+      // as an alias, as a decided match does. A page not written yet takes
+      // no alias (appendAliases reads the page first).
+      const first = run.claimNames?.get(key);
+      if (first !== undefined && first !== name) {
+        const pages = await ctx.getExistingWikiPages();
+        await appendAliases(ctx, path, [name], aliasClaimsFromPages(pages, path));
+      }
+      return { path };
+    }
   }
   const result = resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
   run.claims.set(key, result.then(r => r.path, () => null));
+  run.claimNames?.set(key, name);
   return result;
 }
 

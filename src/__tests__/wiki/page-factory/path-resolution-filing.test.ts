@@ -423,6 +423,20 @@ describe('one run, two pages with the same name (review of PR #2, finding 6)', (
     expect(b.path).toBe(a.path);
     expect(n).toBe(1);
   });
+
+  // Review of PR #2, round 3, finding 8: the second spelling is kept as an alias.
+  it('a second spelling that reuses the first one\'s path is added as an alias', async () => {
+    const run = createFilingRunState();
+    const { ctx, files } = makeCtx({
+      rows: [musicRow],
+      run,
+      files: { 'topics/music/entities/Hi-Hat.md': '---\ntitle: Hi-Hat\naliases: []\n---\n# Hi-Hat\n' },
+    });
+    const a = await resolvePagePath(ctx, 'Hi-Hat', 'entity', 'A pair of cymbals.');
+    const b = await resolvePagePath(ctx, 'Hi Hat', 'entity', 'Same cymbals.');
+    expect(b.path).toBe(a.path);
+    expect(files.get('topics/music/entities/Hi-Hat.md')).toContain('"Hi Hat"');
+  });
 });
 
 describe('`wiki-folder:` is read once per source (review of PR #2, finding 10)', () => {
