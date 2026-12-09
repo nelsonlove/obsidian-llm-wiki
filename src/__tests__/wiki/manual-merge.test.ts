@@ -1183,4 +1183,23 @@ describe('review round 10', () => {
     expect(p.mergedContent).toContain('## Related Concepts\n\n- [[#Background]]\n- [[concepts/Epsilon|Epsilon]]\n');
     expect(p.mergedContent).not.toMatch(/^- \[\[#Beta/m);
   });
+
+  it('keeps the source\'s own same-page relation item, and drops one made from a link to the source page (last fixes, item 1)', async () => {
+    const { deps } = setup({
+      'wiki/concepts/Epsilon.md': '',
+      [TGT]: '# Alpha\n\nAlpha text.\n',
+      [SRC]: [
+        '# Beta', '',
+        '## Background', '',
+        'Old days.', '',
+        '## Related Concepts', '',
+        '- [[#Background]]',
+        '- [[Beta]]',
+        '- [[concepts/Epsilon|Epsilon]]', '',
+      ].join('\n'),
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('## Related Concepts\n\n- [[#Background]]\n- [[concepts/Epsilon|Epsilon]]\n');
+    expect(p.mergedContent).not.toMatch(/^- \[\[#Beta/m);
+  });
 });
