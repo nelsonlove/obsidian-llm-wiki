@@ -211,6 +211,36 @@ describe('LogWriter', () => {
     );
   });
 
+  // One wiki across several folders: a new page the filing step could not
+  // place goes to the home folder, and the entry says which and why.
+  it('appendIngest names pages filed in the home folder for want of a pick', async () => {
+    const writeFile = vi.fn().mockResolvedValue(undefined);
+    const writer = new LogWriter({
+      wikiFolder: 'wiki', wikiLanguage: 'en',
+      commandName: TEXTS.en.cmdViewHistory,
+      readFile: vi.fn().mockResolvedValue('# Wiki Operation Log\n'), writeFile,
+    });
+
+    await writer.appendIngest('ingest', makeAnalysis(), [], undefined, undefined, undefined, [
+      { name: 'Saxophone', reason: 'no LLM client' },
+    ]);
+
+    const [, content] = writeFile.mock.calls[0] as [string, string];
+    expect(content).toContain('**Filed in the home folder (no usable folder pick)**：1 — Saxophone (no LLM client)');
+  });
+
+  it('appendIngest writes no filing line when every page was filed', async () => {
+    const writeFile = vi.fn().mockResolvedValue(undefined);
+    const writer = new LogWriter({
+      wikiFolder: 'wiki', wikiLanguage: 'en',
+      commandName: TEXTS.en.cmdViewHistory,
+      readFile: vi.fn().mockResolvedValue('# Wiki Operation Log\n'), writeFile,
+    });
+    await writer.appendIngest('ingest', makeAnalysis(), [], undefined, undefined, undefined, []);
+    const [, content] = writeFile.mock.calls[0] as [string, string];
+    expect(content).not.toContain('Filed in the home folder');
+  });
+
   it('appendIngest writes no moved-pages line when nothing moved', async () => {
     const writeFile = vi.fn().mockResolvedValue(undefined);
     const writer = new LogWriter({

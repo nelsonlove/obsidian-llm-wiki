@@ -32,7 +32,8 @@ import { renderTemplate } from '../../core/template-renderer';
 import { resolveModelForTask } from '../../core/model-resolver';
 import { appendAliases, aliasClaimsFromPages, type AliasesContext } from './aliases';
 import { parseFrontmatter } from '../../core/frontmatter';
-import { PathResolutionLLMSchema } from '../../llm-sdk/output-schemas';
+import { PathResolutionLLMSchema, PathResolutionWithFolderLLMSchema } from '../../llm-sdk/output-schemas';
+import { getWikiRoots, normalizeFolderPath, type WikiRoot, type WikiRootsApp } from '../../core/wiki-roots';
 import { callLlm, type LlmCallArgs, type LlmMessageArgs } from '../../core/llm-dispatch';
 import type { PageMove, WikiPageRef } from '../../types';
 
@@ -101,6 +102,185 @@ export interface PathResolutionContext extends AliasesContext {
    *  `applyClassificationDecision`. Optional: a caller that keeps no log gets
    *  no report, and that is the only difference. */
   onPageMoved?: (move: PageMove) => void;
+  /** Told when the filing step could not place a new page and used the home
+   *  folder instead (unknown folder, failed call, no call). For the log. */
+  onFilingFallback?: (fallback: FilingFallback) => void;
+  /** "Ask me" mode: show the filing pick with the other folders and return
+   *  the folder to use, or null to keep the pick. Only called when the
+   *  `wikiFilingAskMe` setting is on. */
+  confirmFiling?: (request: FilingConfirmRequest) => Promise<string | null>;
+}
+
+/** A new page the filing step put in the home folder for want of a pick. */
+export interface FilingFallback {
+  name: string;
+  reason: string;
+}
+
+/** What "ask me" mode shows: the page, the model's pick and every folder. */
+export interface FilingConfirmRequest {
+  name: string;
+  pageType: 'entity' | 'concept';
+  summary: string;
+  pick: string;
+  folders: string[];
+}
+
+/** Optional facts about the source note that a filing decision may use. */
+export interface FilingSource {
+  /** Vault path of the source note; its `wiki-folder:` frontmatter wins. */
+  sourcePath?: string;
+}
+
+/** Most page titles per folder sent when `wikiFilingSampleTitles` is on. */
+const FILING_SAMPLE_TITLES = 5;
+
+/** The `wiki-folder:` value of the source note, when it names a wiki folder. */
+async function readFrontmatterFolder(
+  ctx: PathResolutionContext,
+  sourcePath: string | undefined,
+  roots: readonly WikiRoot[],
+): Promise<string | null> {
+  if (!sourcePath) return null;
+  const content = await ctx.tryReadFile(sourcePath);
+  if (!content) return null;
+  const raw: unknown = parseFrontmatter(content)?.['wiki-folder'];
+  if (typeof raw !== 'string') return null;
+  const wanted = normalizeFolderPath(raw);
+  return roots.find(r => normalizeFolderPath(r.path) === wanted)?.path ?? null;
+}
+
+/** The folder block for the dedup prompt: each folder's path and description,
+ *  and sample titles only when the setting asks for them. */
+function renderFolderChoice(
+  roots: readonly WikiRoot[],
+  pages: readonly WikiPageRef[],
+  withTitles: boolean,
+): string {
+  const lines = roots.map(r => {
+    let line = `- folder: ${r.path}`;
+    if (r.description.trim().length > 0) line += `\n  description: ${r.description.trim()}`;
+    if (withTitles) {
+      const titles = pages
+        .filter(p => p.path.startsWith(`${r.path}/`))
+        .slice(0, FILING_SAMPLE_TITLES)
+        .map(p => p.title);
+      if (titles.length > 0) line += `\n  sample titles: ${titles.join(', ')}`;
+    }
+    return line;
+  });
+  return renderTemplate(PROMPTS.resolveEntityDedupFolderChoice, { wiki_folders: lines.join('\n') });
+}
+
+/** The paths of `rel` (such as `entities/x.md`) that exist in a wiki folder
+ *  other than the home folder. */
+async function existingInOtherRoots(
+  ctx: PathResolutionContext,
+  roots: readonly WikiRoot[],
+  rel: string,
+): Promise<string[]> {
+  const found: string[] = [];
+  for (const root of roots) {
+    if (root.home) continue;
+    const path = `${root.path}/${rel}`;
+    if ((await ctx.tryReadFile(path)) !== null) found.push(path);
+  }
+  return found;
+}
+
+/** Where a new page goes before the model is asked, and how a fallback to
+ *  that place is reported. */
+interface FilingPlan {
+  /** True when the dedup call also picks the folder. */
+  filingByModel: boolean;
+  /** The create path: the `wiki-folder:` override's folder, else home. */
+  createPath: string;
+  /** Return `path`; when it is the create path of a page the model was to
+   *  file, tell the log why the home folder was used. */
+  fallBack: (path: string, reason: string) => ResolvedPathResult;
+}
+
+/** The filing step's steps (1) and (2): a `wiki-folder:` override in the
+ *  source note, else the model when there is more than one wiki folder. */
+async function planFiling(
+  ctx: PathResolutionContext,
+  name: string,
+  roots: readonly WikiRoot[],
+  slugPath: string,
+  pathIn: (root: string) => string,
+  filingSource: FilingSource | undefined,
+): Promise<FilingPlan> {
+  const multiRoot = roots.length > 1;
+  const overrideRoot = multiRoot ? await readFrontmatterFolder(ctx, filingSource?.sourcePath, roots) : null;
+  const filingByModel = multiRoot && overrideRoot === null;
+  const createPath = overrideRoot !== null ? pathIn(overrideRoot) : slugPath;
+  const fallBack = (path: string, reason: string): ResolvedPathResult => {
+    if (filingByModel && path === createPath) ctx.onFilingFallback?.({ name, reason });
+    return { path };
+  };
+  return { filingByModel, createPath, fallBack };
+}
+
+/** The filing step's steps (3) to (5) after a no-match reply: take the
+ *  model's folder, fall back to home when it names none of the wiki
+ *  folders, and in "ask me" mode let the user confirm or change it. */
+async function fileByModelPick(
+  ctx: PathResolutionContext,
+  page: { name: string; pageType: 'entity' | 'concept'; summary: string },
+  folder: unknown,
+  roots: readonly WikiRoot[],
+  pathIn: (root: string) => string,
+  plan: FilingPlan,
+): Promise<ResolvedPathResult> {
+  const wanted = typeof folder === 'string' ? normalizeFolderPath(folder) : null;
+  const picked = wanted === null ? undefined : roots.find(r => normalizeFolderPath(r.path) === wanted);
+  if (!picked) {
+    return plan.fallBack(plan.createPath, `the reply named ${JSON.stringify(folder ?? null)}, which is not a wiki folder`);
+  }
+  let chosen = picked.path;
+  if (ctx.settings.wikiFilingAskMe === true && ctx.confirmFiling) {
+    const answer = await ctx.confirmFiling({ ...page, pick: chosen, folders: roots.map(r => r.path) });
+    if (answer !== null && roots.some(r => r.path === answer)) chosen = answer;
+  }
+  console.debug(`Entity resolution: "${page.name}" filed in ${chosen}`);
+  return { path: pathIn(chosen) };
+}
+
+/** The `existing_pages` block of the dedup prompt. */
+function renderDedupPagesList(pages: readonly DedupCandidatePage[]): string {
+  return pages
+    .map(p => {
+      const aliasBlock = p.aliases?.length ? `\n  aliases: ${p.aliases.join(', ')}` : '';
+      return `- path: ${p.path}\n  title: ${p.title}${aliasBlock}`;
+    })
+    .join('\n');
+}
+
+/**
+ * The pages the lexical dedup window chooses from. Both type folders feed it
+ * (#472 both ways): the folder is the extraction's guess, not a property of
+ * the referent, so a near-name twin in the opposite folder must be able to
+ * reach the model too.
+ */
+function dedupWindowPages(allPages: readonly WikiPageRef[]): WikiPageRef[] {
+  return allPages
+    .filter(
+      p =>
+        p.path.includes(`/${WIKI_SUBFOLDERS.entities}/`) ||
+        p.path.includes(`/${WIKI_SUBFOLDERS.concepts}/`),
+    )
+    .filter(p => {
+      // Purge polluted entries from LLM input (L2)
+      const bn = p.title || '';
+      return !/^(entities|concepts|sources)([^\s\-_a-zA-Z0-9])/.test(bn);
+    })
+    // Append-only ordering (ctime ascending): pages created during a run
+    // join the rendered list at the END, so consecutive dedup calls keep a
+    // byte-identical prefix and a local KV prefix cache can reuse it.
+    // Alphabetical or vault-iteration order inserts new pages mid-list and
+    // re-pays the prefill from the insertion point. Stable sort: pages
+    // without ctime keep their relative order.
+    .sort((a, b) => (a.ctime ?? 0) - (b.ctime ?? 0));
 }
 
 /**
@@ -124,18 +304,16 @@ export async function resolvePagePath(
   pageType: 'entity' | 'concept',
   summary: string,
   tags?: string[],
+  filingSource?: FilingSource,
 ): Promise<ResolvedPathResult> {
   const folder = pageType === 'entity' ? WIKI_SUBFOLDERS.entities : WIKI_SUBFOLDERS.concepts;
   const slug = slugify(name, ctx.settings.slugCase === 'preserve');
   const slugPath = `${ctx.settings.wikiFolder}/${folder}/${slug}.md`;
 
-  // Issue #446: what this call falls back to when it reaches no decision.
-  // `slugPath` (create a new page) for the ordinary case; for an ambiguous
-  // designator the matching pages demonstrably exist, so a new page is the one
-  // answer that is certainly wrong — it is replaced by the top-ranked
-  // candidate below, which is also what the pre-#446 code merged into, minus
-  // the dependency on vault iteration order.
-  let fallbackPath = slugPath;
+  // One wiki across several folders (`core/wiki-roots.ts`). With one folder
+  // `roots` is the home folder alone and nothing below changes.
+  const roots = getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
+  const pathIn = (root: string): string => `${root}/${folder}/${slug}.md`;
 
   // The ambiguous fallback deliberately does NOT latch the designator as an
   // alias on the page it falls back to. The latch is the pre-#446 behaviour of
@@ -159,6 +337,25 @@ export async function resolvePagePath(
     // two pages match each other on every later ingest.
     return { path: slugPath };
   }
+  // The same fast path in every other wiki folder: an existing page never moves.
+  const [elsewhere] = await existingInOtherRoots(ctx, roots, `${folder}/${slug}.md`);
+  if (elsewhere !== undefined) return { path: elsewhere };
+
+  // The filing step: where a NEW page goes. (1) `wiki-folder:` in the source
+  // note; (2) with one folder, the home folder and no model involvement;
+  // (3) otherwise the model's pick, asked inside the dedup call below;
+  // (4) an unknown pick or a failure falls back to the home folder, and the
+  // log is told through `onFilingFallback`.
+  const plan = await planFiling(ctx, name, roots, slugPath, pathIn, filingSource);
+  const { filingByModel, createPath, fallBack } = plan;
+
+  // Issue #446: what this call falls back to when it reaches no decision.
+  // `createPath` (create a new page) for the ordinary case; for an ambiguous
+  // designator the matching pages demonstrably exist, so a new page is the one
+  // answer that is certainly wrong — it is replaced by the top-ranked
+  // candidate below, which is also what the pre-#446 code merged into, minus
+  // the dependency on vault iteration order.
+  let fallbackPath = createPath;
 
   // Fast path 2 + Slow path: share sameTypePages across slug-match and LLM resolution
   try {
@@ -181,6 +378,10 @@ export async function resolvePagePath(
       (await ctx.tryReadFile(oppositeSlugPath)) !== null
     ) {
       crossCandidates.push({ path: oppositeSlugPath, title: name });
+    }
+    // The same probe in every other wiki folder.
+    for (const other of await existingInOtherRoots(ctx, roots, `${oppositeFolder}/${slug}.md`)) {
+      if (!crossCandidates.some(p => p.path === other)) crossCandidates.push({ path: other, title: name });
     }
 
     if (cr.action === 'merge') {
@@ -235,50 +436,25 @@ export async function resolvePagePath(
       console.debug(
         `Entity resolution: "${name}" is shorter than ${MIN_DEDUP_NAME_LENGTH} code points and no page carries it — creating, not asking the model`,
       );
-      return { path: fallbackPath };
+      return fallBack(fallbackPath, 'name too short for a model call');
     }
 
-    // Both wiki folders feed the window (#472 both ways): the folder is the
-    // extraction's guess, not a property of the referent, so a near-name twin
-    // in the opposite folder must be able to reach the model too.
-    const wikiPages = allPages
-      .filter(
-        p =>
-          p.path.includes(`/${WIKI_SUBFOLDERS.entities}/`) ||
-          p.path.includes(`/${WIKI_SUBFOLDERS.concepts}/`),
-      )
-      .filter(p => {
-        // Purge polluted entries from LLM input (L2)
-        const bn = p.title || '';
-        return !/^(entities|concepts|sources)([^\s\-_a-zA-Z0-9])/.test(bn);
-      })
-      // Append-only ordering (ctime ascending): pages created during a run
-      // join the rendered list at the END, so consecutive dedup calls keep a
-      // byte-identical prefix and a local KV prefix cache can reuse it.
-      // Alphabetical or vault-iteration order inserts new pages mid-list and
-      // re-pays the prefill from the insertion point. Stable sort: pages
-      // without ctime keep their relative order.
-      .sort((a, b) => (a.ctime ?? 0) - (b.ctime ?? 0));
+    const wikiPages = dedupWindowPages(allPages);
 
     // Same-type slug/alias match is handled above by ConflictResolver.
     // Remaining path: LLM-based semantic dedup for pages that don't match by slug/alias.
 
-    if (wikiPages.length === 0 && seeded.length === 0) return { path: fallbackPath };
+    // With several wiki folders the call also files the page, so an empty
+    // candidate list is still worth one call.
+    if (wikiPages.length === 0 && seeded.length === 0 && !filingByModel) return { path: fallbackPath };
 
     const selected = selectDedupCandidates(name, summary, wikiPages);
     // The pages that actually carry the designator lead the list; the lexical
     // pre-filter supplies the rest as context.
-    const pagesList = [...seeded, ...selected.filter(p => !seeded.some(c => c.path === p.path))]
-      .map(p => {
-        const aliasBlock = p.aliases?.length
-          ? `\n  aliases: ${p.aliases.join(', ')}`
-          : '';
-        return `- path: ${p.path}\n  title: ${p.title}${aliasBlock}`;
-      })
-      .join('\n');
+    const pagesList = renderDedupPagesList([...seeded, ...selected.filter(p => !seeded.some(c => c.path === p.path))]);
 
     const client = ctx.getClient();
-    if (!client) return { path: fallbackPath };
+    if (!client) return fallBack(fallbackPath, 'no LLM client');
 
     const prompt = renderTemplate(PROMPTS.resolveEntityDedup, {
       wikiFolder: ctx.settings.wikiFolder,
@@ -287,6 +463,10 @@ export async function resolvePagePath(
       entity_summary: summary.substring(0, 300),
       page_type: pageType,
       existing_pages: pagesList,
+      // The filing step adds the folder list and nothing else; with one
+      // folder (or a `wiki-folder:` override) this is '' and the prompt is
+      // the one-folder prompt byte for byte.
+      folder_choice: filingByModel ? renderFolderChoice(roots, allPages, ctx.settings.wikiFilingSampleTitles === true) : '',
     });
 
     const resolveArgs = {
@@ -303,7 +483,10 @@ export async function resolvePagePath(
       // PathResolutionLLMSchema ({match?: boolean, path?: string|null}) on the
       // wire as Tier 0 json_schema — LMStudio accepts, no parse-error fallback
       // to slugPath.
-      response_format: { type: 'json_object' as const, schema: PathResolutionLLMSchema },
+      response_format: {
+        type: 'json_object' as const,
+        schema: filingByModel ? PathResolutionWithFolderLLMSchema : PathResolutionLLMSchema,
+      },
       ...(ctx.settings.disableThinking ? { enableThinking: false } : {}),
     };
     const response = await callLlm(client, resolveArgs);
@@ -330,17 +513,19 @@ export async function resolvePagePath(
       console.error(
         `Entity resolution for "${name}": dedup reply unreadable (${detail}) — using ${fallbackPath}, no match decided`,
       );
-      return { path: fallbackPath };
+      return fallBack(fallbackPath, 'dedup reply unreadable');
     }
 
     const result = parsed.value as {
       match?: boolean;
       path?: string | null;
       classification?: string;
+      folder?: string | null;
     };
 
     if (result.match && result.path) {
-      const normalizedPath = normalizeLLMPath(result.path, ctx.settings.wikiFolder);
+      // A matched page may sit in any wiki folder; its path is kept as is.
+      const normalizedPath = normalizeLLMPath(result.path, ctx.settings.wikiFolder, roots.map(r => r.path));
       console.debug(`Entity resolution: "${name}" matched existing page "${normalizedPath}"`);
       // On a cross-folder-routed match the reply also re-decided the
       // entity/concept classification; act on it (possibly moving the page)
@@ -356,8 +541,14 @@ export async function resolvePagePath(
       await appendAliases(ctx, finalPath, [name], aliasClaimsFromPages(allPages, normalizedPath));
       return { path: finalPath };
     }
+
+    // No match: a new page. When the model files it, take its folder.
+    // Only the plain create path is re-filed; an ambiguous designator's
+    // fallback is an existing page and stays where it is.
+    if (filingByModel && fallbackPath === createPath) return await fileByModelPick(ctx, { name, pageType, summary }, result.folder, roots, pathIn, plan);
   } catch (error) {
     console.debug(`Entity resolution for "${name}" failed, using ${fallbackPath}:`, error);
+    return fallBack(fallbackPath, 'the dedup call failed');
   }
 
   // Also the `match === false` exit: for an ambiguous designator this is the

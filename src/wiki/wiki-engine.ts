@@ -190,6 +190,12 @@ export class WikiEngine {
    * end of the run, so a failed run cannot leave its moves on the next entry.
    */
   private pendingMoves: PageMove[] = [];
+  /** New pages the filing step put in the home folder for want of a pick
+   *  (one wiki across several folders). Consumed by `updateLog` like
+   *  `pendingMoves`, and cleared at the end of the run. */
+  private pendingFilingFallbacks: Array<{ name: string; reason: string }> = [];
+  /** "Ask me" filing: one confirmation at a time, in arrival order. */
+  private filingConfirmChain: Promise<unknown> = Promise.resolve();
   private onProgress: ((message: string) => void) | null;
   private onDone: ((report: IngestReport) => void) | null;
   /**
@@ -305,6 +311,8 @@ export class WikiEngine {
       onFileWrite: path => this.onFileWrite?.(path),
       onContradiction: c => this.triageContradictions?.push(c),
       onPageMoved: move => this.pendingMoves.push(move),
+      onFilingFallback: fallback => { this.pendingFilingFallbacks.push(fallback); },
+      confirmFiling: request => this.confirmFiling(request),
       onProgress: msg => this.notifyProgress(msg),
       onDone: report => this.onDone?.(report),
     };
@@ -1363,6 +1371,7 @@ export class WikiEngine {
     } finally {
       this.triageContradictions = null;
       this.pendingMoves = [];
+      this.pendingFilingFallbacks = [];
       this.endIngestion();
     }
   }
@@ -2949,8 +2958,39 @@ export class WikiEngine {
     this.pendingUnanswered = [];
     const moves = this.pendingMoves;
     this.pendingMoves = [];
-    return this.logWriter.appendIngest(operation, analysis, contradictions, metrics, staged, moves);
+    const filingFallbacks = this.pendingFilingFallbacks;
+    this.pendingFilingFallbacks = [];
+    return this.logWriter.appendIngest(operation, analysis, contradictions, metrics, staged, moves, filingFallbacks);
   }
+
+  /**
+   * "Ask me" filing: show the model's pick with the other wiki folders. The
+   * page factory may resolve pages in parallel, so the modals are chained and
+   * open one at a time. Without a way to show a modal (no `onConfirmFiling`
+   * set), the pick stands.
+   */
+  private confirmFiling(request: {
+    name: string;
+    pageType: 'entity' | 'concept';
+    summary: string;
+    pick: string;
+    folders: string[];
+  }): Promise<string | null> {
+    const show = this.onConfirmFiling;
+    if (!show) return Promise.resolve(null);
+    const next = this.filingConfirmChain.then(() => show(request), () => show(request));
+    this.filingConfirmChain = next.catch(() => undefined);
+    return next.catch(() => null);
+  }
+
+  /** Set by the plugin: opens the "ask me" filing modal. */
+  onConfirmFiling: ((request: {
+    name: string;
+    pageType: 'entity' | 'concept';
+    summary: string;
+    pick: string;
+    folders: string[];
+  }) => Promise<string | null>) | null = null;
 
   /** Append a lint-fix entry to the operation log. */
   async logLintFix(operation: string, details: string): Promise<void> {

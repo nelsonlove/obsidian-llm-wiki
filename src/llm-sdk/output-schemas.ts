@@ -318,6 +318,15 @@ export const PathResolutionLLMSchema = z.object({
 export type PathResolutionLLM = z.infer<typeof PathResolutionLLMSchema>;
 
 /**
+ * The same reply with the filing step's `folder` (one wiki across several
+ * folders, `core/wiki-roots.ts`). Used only when the wiki has more than one
+ * folder, so a one-folder wiki sends the schema above unchanged.
+ */
+export const PathResolutionWithFolderLLMSchema = PathResolutionLLMSchema.extend({
+  folder: z.string().nullable().optional(),
+}).loose();
+
+/**
  * fix-runners.ts alias-generate — propose alternative names /
  * abbreviations / translations for a page. Existing cast:
  * `{ aliases?: string[] }`. Caller dedupes + filters; schema marks

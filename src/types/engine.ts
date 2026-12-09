@@ -70,6 +70,22 @@ export interface EngineContext {
    * otherwise a note changes and nothing says why.
    */
   onPageMoved?: (move: PageMove) => void;
+  /**
+   * Fired when the filing step (one wiki across several folders) could not
+   * place a new page and used the home folder. The run's log entry names it.
+   */
+  onFilingFallback?: (fallback: { name: string; reason: string }) => void;
+  /**
+   * "Ask me" filing: show the model's pick with the other wiki folders and
+   * return the folder to use, or null to keep the pick.
+   */
+  confirmFiling?: (request: {
+    name: string;
+    pageType: 'entity' | 'concept';
+    summary: string;
+    pick: string;
+    folders: string[];
+  }) => Promise<string | null>;
   onProgress?: (message: string) => void;
   onDone?: (report: IngestReport) => void;
 }

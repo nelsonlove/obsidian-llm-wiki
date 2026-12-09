@@ -100,7 +100,8 @@ export async function createOrUpdatePage(
   // Issue #446: `info.type` is the term this page will carry as its own `tags:`
   // (see the generation template), so it is like-for-like with the candidate
   // pages' tags and needs no new read at the note.
-  const result = await resolvePagePath(ctx, info.name, pageType, info.summary, info.type ? [info.type] : undefined);
+  // The source note's path lets the filing step read its `wiki-folder:`.
+  const result = await resolvePagePath(ctx, info.name, pageType, info.summary, info.type ? [info.type] : undefined, { sourcePath: sourceFile.path });
   if (result.path === null) {
     // Nothing was written: the resolver reached no decision it could act on.
     return { ...result, created: false };

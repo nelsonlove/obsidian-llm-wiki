@@ -101,6 +101,9 @@ export class LogWriter {
      *  a note that changed because the plugin moved a page is not a note the
      *  user edited, and without this line there is no record of the cause. */
     moves?: ReadonlyArray<PageMove>,
+    /** New pages the filing step put in the home folder because it had no
+     *  usable pick (one wiki across several folders). */
+    filingFallbacks?: ReadonlyArray<{ name: string; reason: string }>,
   ): Promise<void> {
     const logPath = `${this.wikiFolder}/log.md`;
     const { date, time } = this.timestamp();
@@ -122,6 +125,11 @@ export class LogWriter {
       // would be a dead link in the log from the moment it is written.
       entry += `**${labels.movedPages}**：${moves.length} — ` +
         `${moves.map(m => `${this.linkTo(m.to)} ← ${this.withoutWikiFolder(m.from)} · ${m.classification}`).join('; ')}\n\n`;
+    }
+    if (filingFallbacks && filingFallbacks.length > 0) {
+      // English, as the unanswered-names line above: a diagnostic, not a label.
+      entry += `**Filed in the home folder (no usable folder pick)**：${filingFallbacks.length} — ` +
+        `${filingFallbacks.map(f => `${f.name} (${f.reason})`).join('; ')}\n\n`;
     }
     if (metrics?.embeddedImageAnalysis) {
       const image = metrics.embeddedImageAnalysis;
