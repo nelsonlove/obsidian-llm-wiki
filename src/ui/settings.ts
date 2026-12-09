@@ -38,6 +38,7 @@ import { applyCodexModelPolicy } from '../llm-sdk/openai-codex/model-policy';
 import type { CodexDevicePrompt } from './openai-codex-auth-controls';
 import { BEDROCK_DEFAULT_REGION, NOTICE_NORMAL, NOTICE_ERROR, NOTICE_SHORT } from '../constants';
 import { ProviderSecretStore } from '../llm-sdk/provider-secret-store';
+import { copyWikiFolderRows } from '../core/wiki-roots';
 
 // v1.25.5: getSettingDefinitions() implemented as a no-op stub for
 // Obsidian 1.13+ declarative settings API compatibility. The real
@@ -81,7 +82,7 @@ export class LLMWikiSettingTab extends PluginSettingTab {
       watchedFolders: [...(plugin.settings.watchedFolders || [])],
       // Rows are objects: copy each, so an edit in the tab never reaches
       // plugin.settings (or DEFAULT_SETTINGS) before the commit.
-      wikiFolderRows: (plugin.settings.wikiFolderRows ?? []).map(r => ({ ...r })),
+      wikiFolderRows: copyWikiFolderRows(plugin.settings.wikiFolderRows),
     };
   }
 
@@ -122,7 +123,7 @@ export class LLMWikiSettingTab extends PluginSettingTab {
     this.plugin.settings = {
       ...this.tempSettings,
       watchedFolders: [...(this.tempSettings.watchedFolders || [])],
-      wikiFolderRows: (this.tempSettings.wikiFolderRows ?? []).map(r => ({ ...r })),
+      wikiFolderRows: copyWikiFolderRows(this.tempSettings.wikiFolderRows),
       thinkingControlCache: this.plugin.settings.thinkingControlCache,
     };
     return true;

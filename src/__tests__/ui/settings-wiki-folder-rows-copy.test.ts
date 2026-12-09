@@ -35,6 +35,20 @@ describe('wiki folder rows in the settings tab', () => {
     expect(tab.tempSettings.wikiFolderRows?.[0]).not.toBe(row);
   });
 
+  // Review of PR #2, round 2, finding 5: data.json is not trusted.
+  it('drops malformed rows instead of throwing', () => {
+    const { tab } = createTab([null, 'x', { id: 'r1', type: 'folder', value: 'topics/music' }] as never);
+    expect(tab.tempSettings.wikiFolderRows).toEqual([{ id: 'r1', type: 'folder', value: 'topics/music' }]);
+    tab.flushApiKey = () => true;
+    tab.tempSettings.wikiFolderRows = 'nonsense' as never;
+    expect(tab.commitTempSettings()).toBe(true);
+  });
+
+  it('a non-array value reads as no rows', () => {
+    const { tab } = createTab({ broken: true } as never);
+    expect(tab.tempSettings.wikiFolderRows).toEqual([]);
+  });
+
   it('commits a copy of the rows, not the tab\'s own objects', () => {
     const { tab, plugin } = createTab([{ id: 'r1', type: 'glob', value: 'topics/*' }]);
     // No API key typed: the flush has nothing to write.

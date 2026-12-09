@@ -183,6 +183,18 @@ export interface WikiRootsSettings {
   wikiFolderRows?: WikiFolderRow[];
 }
 
+/**
+ * A copy of each folder row, for the settings tab. `data.json` is not trusted:
+ * a value that is not a list reads as no rows, and an entry that is not an
+ * object is dropped.
+ */
+export function copyWikiFolderRows(value: unknown): WikiFolderRow[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((r): r is WikiFolderRow => typeof r === 'object' && r !== null && !Array.isArray(r))
+    .map(r => ({ ...r }));
+}
+
 /** Every folder in the vault, by `getAllFolders`, or derived from file paths. */
 export function listVaultFolders(app: WikiRootsApp): string[] {
   const vault = app.vault;

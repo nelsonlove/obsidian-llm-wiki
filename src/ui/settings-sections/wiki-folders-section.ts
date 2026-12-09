@@ -73,7 +73,9 @@ function newRowId(): string {
 
 export function renderWikiFoldersSection(tab: LLMWikiSettingTab, containerEl: HTMLElement): void {
   const { tempSettings } = tab;
-  const rows = (): WikiFolderRow[] => tempSettings.wikiFolderRows ?? [];
+  // The tab's constructor already copied the rows through copyWikiFolderRows;
+  // a list check here keeps a later bad assignment from breaking the panel.
+  const rows = (): WikiFolderRow[] => (Array.isArray(tempSettings.wikiFolderRows) ? tempSettings.wikiFolderRows : []);
   const setRows = (next: WikiFolderRow[]): void => { tempSettings.wikiFolderRows = next; };
   const allFolders = listVaultFolders(tab.app);
 
