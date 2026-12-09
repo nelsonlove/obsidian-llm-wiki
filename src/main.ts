@@ -396,6 +396,9 @@ export class LLMWikiPlugin extends Plugin {
       if (wikiFolderChanged) {
         this.invalidateAllQueryGraphs();
         this.checkQueryHistoryForStaleFolders();
+      } else if (this.wikiEngine.rootsChanged) {
+        // The other wiki folders changed: the graphs hold other pages now.
+        this.invalidateAllQueryGraphs();
       }
     }
     if (this.autoMaintainManager) {

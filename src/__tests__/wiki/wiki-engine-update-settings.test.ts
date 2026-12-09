@@ -118,6 +118,20 @@ describe('WikiEngine.updateSettings — Bug C 3.2 cache invalidation', () => {
     expect(engine.updateSettings({ ...currentSettings, wikiFolder: 'different' })).toBe(true);
   });
 
+  // Review of PR #2, round 2, finding 4: a rows change is reported too.
+  it('rootsChanged is true after a wiki folder rows change, false after another change', () => {
+    const engine = harness.engine as unknown as {
+      settings: Record<string, unknown>;
+      updateSettings: (s: unknown) => boolean;
+      rootsChanged: boolean;
+    };
+    const current = engine.settings;
+    expect(engine.updateSettings({ ...current, wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] })).toBe(false);
+    expect(engine.rootsChanged).toBe(true);
+    expect(engine.updateSettings({ ...engine.settings, model: 'other' })).toBe(false);
+    expect(engine.rootsChanged).toBe(false);
+  });
+
   it('returns false when wikiFolder is unchanged', async () => {
     const engine = harness.engine as unknown as {
       pagesCache: unknown;

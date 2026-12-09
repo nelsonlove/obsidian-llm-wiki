@@ -578,10 +578,22 @@ export class WikiEngine {
     const rowsChanged = JSON.stringify(settings.wikiFolderRows ?? []) !== JSON.stringify(this.settings.wikiFolderRows ?? []);
     this.settings = settings;
     this.ctx.settings = settings;
-    if (wikiFolderChanged || rowsChanged) {
+    this.lastRootsChanged = wikiFolderChanged || rowsChanged;
+    if (this.lastRootsChanged) {
       this.invalidatePageCaches();
     }
     return wikiFolderChanged;
+  }
+
+  private lastRootsChanged = false;
+
+  /**
+   * Whether the last `updateSettings` changed the wiki folders (home or rows),
+   * so the pages a query graph holds changed: `main.saveSettings()` drops the
+   * query graphs on it.
+   */
+  get rootsChanged(): boolean {
+    return this.lastRootsChanged;
   }
 
   /**
