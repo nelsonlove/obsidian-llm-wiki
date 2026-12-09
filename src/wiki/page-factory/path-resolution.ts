@@ -378,7 +378,8 @@ async function settleMatch(
 ): Promise<ResolvedPathResult | null> {
   const raw = result.path ?? '';
   // A matched page may sit in any wiki folder; its path is kept as is.
-  const normalized = normalizeLLMPath(raw, ctx.settings.wikiFolder, roots.map(r => r.path));
+  const known = (p: string): boolean => [p, `${p}.md`].some(q => listed.some(x => x.path === q) || allPages.some(x => x.path === q));
+  const normalized = normalizeLLMPath(raw, ctx.settings.wikiFolder, roots.map(r => r.path), known);
   const normalizedPath = await confirmMatchedPath(ctx, normalized, raw, listed, allPages);
   if (normalizedPath === null) {
     console.warn(`Entity resolution: "${name}" matched "${raw}", which is not a page — treated as no match`);

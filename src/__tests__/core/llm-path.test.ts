@@ -13,6 +13,25 @@ describe('normalizeLLMPath across wiki folders', () => {
   it('still prefixes a home-relative path', () => {
     expect(normalizeLLMPath('entities/x.md', 'wiki', ['wiki', 'topics/music'])).toBe('wiki/entities/x.md');
   });
+  // Review of PR #2, round 7, finding 3: with home `mywiki` and another wiki
+  // folder named `wiki`, `wiki/…` is either that folder or the legacy prefix
+  // for home. The page that exists wins; home when both or neither exist.
+  describe('a wiki folder named wiki beside home mywiki', () => {
+    const roots = ['mywiki', 'wiki'];
+    const has = (...paths: string[]) => (p: string) => paths.includes(p);
+    it('takes the page in the folder named wiki when only it exists', () => {
+      expect(normalizeLLMPath('wiki/entities/x.md', 'mywiki', roots, has('wiki/entities/x.md'))).toBe('wiki/entities/x.md');
+    });
+    it('takes the home page when only it exists', () => {
+      expect(normalizeLLMPath('wiki/entities/x.md', 'mywiki', roots, has('mywiki/entities/x.md'))).toBe('mywiki/entities/x.md');
+    });
+    it('takes home when both exist', () => {
+      expect(normalizeLLMPath('wiki/entities/x.md', 'mywiki', roots, has('wiki/entities/x.md', 'mywiki/entities/x.md'))).toBe('mywiki/entities/x.md');
+    });
+    it('takes home when neither exists', () => {
+      expect(normalizeLLMPath('wiki/entities/x.md', 'mywiki', roots, has())).toBe('mywiki/entities/x.md');
+    });
+  });
   it('without roots, a path outside the home folder is prefixed, as before', () => {
     expect(normalizeLLMPath('topics/music/entities/x.md', 'wiki')).toBe('wiki/topics/music/entities/x.md');
   });

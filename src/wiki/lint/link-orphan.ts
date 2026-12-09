@@ -4,7 +4,7 @@ import { PROMPTS } from '../../prompts';
 import { TOKENS_LINT_ORPHAN_FIX } from '../../constants';
 import { buildSystemPrompt, getSectionLabels } from '../system-prompts';
 import { parseJsonResponse } from '../../core/json';
-import { cleanWikiIndex, normalizeLLMPath } from '../../core/prompt-builders';
+import { cleanWikiIndex, normalizeLLMPath, vaultPageExists } from '../../core/prompt-builders';
 import { resolveModelForTask } from '../../core/model-resolver';
 import { heldWikiRootPaths } from '../../core/wiki-roots';
 import {
@@ -90,7 +90,7 @@ export async function linkOrphanPage(
   const wikiRoots = heldWikiRootPaths(ctx);
   for (const related of result.related_pages) {
     // Defense: normalize any hardcoded "wiki/" prefix from LLM response
-    related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder, wikiRoots);
+    related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder, wikiRoots, vaultPageExists(ctx.app.vault));
     const fullPath = normalizeOrphanPagePath(
       related.page_path,
       ctx.settings.wikiFolder,
