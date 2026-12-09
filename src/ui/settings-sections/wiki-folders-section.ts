@@ -71,7 +71,23 @@ function newRowId(): string {
   return `row-${Date.now().toString(36)}-${rowSeq}`;
 }
 
-export function renderWikiFoldersSection(tab: LLMWikiSettingTab, containerEl: HTMLElement): void {
+/**
+ * Render the wiki folders block into a container of its own, and return the
+ * function that draws it again. The block names the home folder and checks
+ * every row against it, so the home Wiki Folder field calls that function on
+ * each change.
+ */
+export function renderWikiFoldersSection(tab: LLMWikiSettingTab, containerEl: HTMLElement): () => void {
+  const blockEl = containerEl.createDiv({ cls: 'llm-wiki-folders-block' });
+  const draw = (): void => {
+    blockEl.empty();
+    drawWikiFoldersBlock(tab, blockEl);
+  };
+  draw();
+  return draw;
+}
+
+function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement): void {
   const { tempSettings } = tab;
   // The tab's constructor already copied the rows through copyWikiFolderRows;
   // a list check here keeps a later bad assignment from breaking the panel.

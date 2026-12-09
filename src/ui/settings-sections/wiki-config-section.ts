@@ -46,17 +46,22 @@ export function renderWikiConfigSection(tab: LLMWikiSettingTab, containerEl: HTM
   // Wiki Configuration heading
   new Setting(containerEl).setName(tab.getText('wikiSection')).setHeading();
 
-  // Wiki Folder
+  // Wiki Folder. The wiki folders block below names this folder and checks
+  // every row against it, so a change redraws that block.
+  let redrawWikiFolders: (() => void) | undefined;
   new Setting(containerEl)
     .setName(tab.getText('wikiFolderName'))
     .setDesc(tab.getText('wikiFolderDesc'))
     .addText(text => text
       .setPlaceholder(tab.getText('wikiFolderPlaceholder'))
       .setValue(tempSettings.wikiFolder)
-      .onChange((value) => { tempSettings.wikiFolder = value; }));
+      .onChange((value) => {
+        tempSettings.wikiFolder = value;
+        redrawWikiFolders?.();
+      }));
 
   // More wiki folders, beside the home folder above (one wiki, several folders).
-  renderWikiFoldersSection(tab, containerEl);
+  redrawWikiFolders = renderWikiFoldersSection(tab, containerEl);
 
   let mineruTokenSetting: Setting | null = null;
   new Setting(containerEl)
