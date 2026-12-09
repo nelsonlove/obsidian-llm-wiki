@@ -272,6 +272,7 @@ export const KO_TEXTS = {
     wikiFoldersTestReserved: '위키 폴더가 아닙니다: entities, concepts, sources, schema, contradictions는 예약된 이름입니다',
     wikiFoldersTestNone: '이 폴더를 담당하는 행이 없습니다',
     wikiFoldersRefused: '{path}은(는) 추가되지 않습니다: {reason}',
+    wikiFoldersTwins: '다른 위키 폴더에도 있음: {pages}',
     wikiFoldersTestRefused: '{row} 행이 이 폴더와 일치하지만 추가되지 않습니다: {reason}',
     wikiFoldersReasonConfig: 'Obsidian 설정 폴더 안에 있습니다',
     wikiFoldersReasonReserved: '예약된 폴더 이름이 있습니다 (entities, concepts, sources, schema, contradictions)',

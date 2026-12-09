@@ -281,6 +281,7 @@ export const PL_TEXTS = {
     wikiFoldersTestReserved: 'To nie jest folder wiki: entities, concepts, sources, schema i contradictions to nazwy zastrzeżone',
     wikiFoldersTestNone: 'Żaden wiersz nie obejmuje tego folderu',
     wikiFoldersRefused: '{path} nie zostaje dodany: {reason}',
+    wikiFoldersTwins: 'Także w innym folderze wiki: {pages}',
     wikiFoldersTestRefused: 'Wiersz {row} pasuje do tego folderu, ale folder nie zostaje dodany: {reason}',
     wikiFoldersReasonConfig: 'leży w folderze konfiguracji Obsidian',
     wikiFoldersReasonReserved: 'ma zastrzeżoną nazwę folderu (entities, concepts, sources, schema, contradictions)',

@@ -281,6 +281,7 @@ export const NL_TEXTS = {
     wikiFoldersTestReserved: 'Geen wikimap: entities, concepts, sources, schema en contradictions zijn gereserveerde namen',
     wikiFoldersTestNone: 'Geen enkele rij eist deze map op',
     wikiFoldersRefused: '{path} wordt niet toegevoegd: {reason}',
+    wikiFoldersTwins: 'Ook in een andere wikimap: {pages}',
     wikiFoldersTestRefused: 'Rij {row} past op deze map, maar die wordt niet toegevoegd: {reason}',
     wikiFoldersReasonConfig: 'hij staat in de configuratiemap van Obsidian',
     wikiFoldersReasonReserved: 'hij heeft een gereserveerde mapnaam (entities, concepts, sources, schema, contradictions)',

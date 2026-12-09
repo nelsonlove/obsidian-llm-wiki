@@ -284,6 +284,7 @@ export const IT_TEXTS = {
     wikiFoldersTestReserved: 'Non è una cartella Wiki: entities, concepts, sources, schema e contradictions sono nomi riservati',
     wikiFoldersTestNone: 'Nessuna riga rivendica questa cartella',
     wikiFoldersRefused: '{path} non viene aggiunta: {reason}',
+    wikiFoldersTwins: 'Anche in un\'altra cartella Wiki: {pages}',
     wikiFoldersTestRefused: 'La riga {row} corrisponde a questa cartella, ma non viene aggiunta: {reason}',
     wikiFoldersReasonConfig: 'si trova nella cartella di configurazione di Obsidian',
     wikiFoldersReasonReserved: 'ha un nome di cartella riservato (entities, concepts, sources, schema, contradictions)',

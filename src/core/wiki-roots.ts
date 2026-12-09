@@ -468,3 +468,38 @@ export function rowMatchPreview(
     .map(r => r.path);
   return { ok: true, count: roots.length, sample: roots.slice(0, limit), refused };
 }
+
+/**
+ * The `entities|concepts/<slug>` pages (without `.md`) that a row's wiki
+ * folders hold while home or another wiki folder holds the same: one page
+ * name twice, which a home-relative link cannot tell apart. Sorted, each
+ * once. Pure: `pagePaths` is the vault's markdown file paths. The row is
+ * only warned about, never refused.
+ */
+export function rowTwinPages(
+  homeFolder: string,
+  rows: readonly WikiFolderRow[],
+  index: number,
+  allFolders: readonly string[],
+  pagePaths: readonly string[],
+  configDir?: string,
+): string[] {
+  const roots = computeWikiRoots(homeFolder, '', rows, allFolders, configDir);
+  const rootPaths = roots.map(r => r.path);
+  const mine = new Set(roots.filter(r => r.rowIndex === index).map(r => r.path));
+  if (mine.size === 0) return [];
+  // For each page name: whether a row folder holds it, and in how many folders.
+  const held = new Map<string, { mine: boolean; count: number }>();
+  for (const path of pagePaths) {
+    const root = rootOf(path, rootPaths);
+    if (root === null) continue;
+    const rel = path.slice(root.length + 1);
+    if (!/^(entities|concepts)\/[^/]+\.md$/.test(rel)) continue;
+    const name = rel.slice(0, -3);
+    const entry = held.get(name) ?? { mine: false, count: 0 };
+    entry.count += 1;
+    if (mine.has(root)) entry.mine = true;
+    held.set(name, entry);
+  }
+  return [...held].filter(([, e]) => e.mine && e.count > 1).map(([name]) => name).sort();
+}

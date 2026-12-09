@@ -273,6 +273,7 @@ export const PT_TEXTS = {
     wikiFoldersTestReserved: 'Não é uma pasta Wiki: entities, concepts, sources, schema e contradictions são nomes reservados',
     wikiFoldersTestNone: 'Nenhuma linha reivindica esta pasta',
     wikiFoldersRefused: '{path} não é adicionada: {reason}',
+    wikiFoldersTwins: 'Também em outra pasta Wiki: {pages}',
     wikiFoldersTestRefused: 'A linha {row} corresponde a esta pasta, mas ela não é adicionada: {reason}',
     wikiFoldersReasonConfig: 'está na pasta de configuração do Obsidian',
     wikiFoldersReasonReserved: 'tem um nome de pasta reservado (entities, concepts, sources, schema, contradictions)',

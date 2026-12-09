@@ -273,6 +273,7 @@ export const ES_TEXTS = {
     wikiFoldersTestReserved: 'No es una carpeta Wiki: entities, concepts, sources, schema y contradictions son nombres reservados',
     wikiFoldersTestNone: 'Ninguna fila reclama esta carpeta',
     wikiFoldersRefused: '{path} no se añade: {reason}',
+    wikiFoldersTwins: 'También en otra carpeta Wiki: {pages}',
     wikiFoldersTestRefused: 'La fila {row} coincide con esta carpeta, pero no se añade: {reason}',
     wikiFoldersReasonConfig: 'está en la carpeta de configuración de Obsidian',
     wikiFoldersReasonReserved: 'tiene un nombre de carpeta reservado (entities, concepts, sources, schema, contradictions)',

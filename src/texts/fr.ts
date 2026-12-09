@@ -273,6 +273,7 @@ export const FR_TEXTS = {
     wikiFoldersTestReserved: 'Ce n\'est pas un dossier wiki : entities, concepts, sources, schema et contradictions sont des noms réservés',
     wikiFoldersTestNone: 'Aucune ligne ne revendique ce dossier',
     wikiFoldersRefused: '{path} n\'est pas ajouté : {reason}',
+    wikiFoldersTwins: 'Aussi dans un autre dossier wiki : {pages}',
     wikiFoldersTestRefused: 'La ligne {row} correspond à ce dossier, mais il n\'est pas ajouté : {reason}',
     wikiFoldersReasonConfig: 'il se trouve dans le dossier de configuration d\'Obsidian',
     wikiFoldersReasonReserved: 'il porte un nom de dossier réservé (entities, concepts, sources, schema, contradictions)',

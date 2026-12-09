@@ -281,6 +281,7 @@ export const EN_TEXTS = {
     wikiFoldersTestReserved: 'Not a wiki folder: entities, concepts, sources, schema and contradictions are reserved names',
     wikiFoldersTestNone: 'No row claims this folder',
     wikiFoldersRefused: '{path} is not added: {reason}',
+    wikiFoldersTwins: 'Also in another wiki folder: {pages}',
     wikiFoldersTestRefused: 'Row {row} matches this folder, but it is not added: {reason}',
     wikiFoldersReasonConfig: 'it is in the Obsidian config folder',
     wikiFoldersReasonReserved: 'it has a reserved folder name (entities, concepts, sources, schema, contradictions)',

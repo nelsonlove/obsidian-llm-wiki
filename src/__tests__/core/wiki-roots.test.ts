@@ -11,6 +11,7 @@ import {
   wikiRelPath,
   claimingRow,
   rowMatchPreview,
+  rowTwinPages,
   plannedPagePath,
 } from '../../core/wiki-roots';
 import type { WikiFolderRow } from '../../types';
@@ -355,6 +356,33 @@ describe('rowMatchPreview', () => {
   it('does not count folders an earlier row already took', () => {
     const p = rowMatchPreview('wiki', [row('folder', 'topics/a'), row('glob', 'topics/*')], 1, ['topics/a', 'topics/b']);
     expect(p).toEqual({ ok: true, count: 1, sample: ['topics/b'], refused: [] });
+  });
+});
+
+// Review of PR #2, round 9, item 2: a row over a folder that already holds
+// `entities|concepts/<slug>` while home (or another wiki folder) holds the
+// same is the one way left to get the same page name twice; the row status
+// names those pages.
+describe('rowTwinPages', () => {
+  const folders = ['wiki', 'topics', 'topics/music', 'topics/art'];
+  const pages = [
+    'wiki/entities/alpha.md', 'wiki/concepts/beta.md', 'wiki/sources/s.md',
+    'topics/music/entities/alpha.md', 'topics/music/concepts/beta.md', 'topics/music/entities/gamma.md',
+    'topics/music/sources/s.md', 'topics/music/notes/alpha.md',
+    'topics/art/entities/gamma.md', 'topics/art/entities/delta.md',
+  ];
+  it('names the entity and concept pages a row folder shares with home', () => {
+    const rows = [row('folder', 'topics/music')];
+    expect(rowTwinPages('wiki', rows, 0, folders, pages)).toEqual(['concepts/beta', 'entities/alpha']);
+  });
+  it('names a page shared with another row folder, from either row', () => {
+    const rows = [row('folder', 'topics/music'), row('folder', 'topics/art')];
+    expect(rowTwinPages('wiki', rows, 0, folders, pages)).toEqual(['concepts/beta', 'entities/alpha', 'entities/gamma']);
+    expect(rowTwinPages('wiki', rows, 1, folders, pages)).toEqual(['entities/gamma']);
+  });
+  it('is empty with no shared page, and for an invalid row', () => {
+    expect(rowTwinPages('wiki', [row('folder', 'topics/art')], 0, folders, pages)).toEqual([]);
+    expect(rowTwinPages('wiki', [row('regex', '[')], 0, folders, pages)).toEqual([]);
   });
 });
 

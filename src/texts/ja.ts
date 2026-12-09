@@ -272,6 +272,7 @@ export const JA_TEXTS = {
     wikiFoldersTestReserved: 'Wiki フォルダーではありません: entities、concepts、sources、schema、contradictions は予約名です',
     wikiFoldersTestNone: 'このフォルダーを担当する行はありません',
     wikiFoldersRefused: '{path} は追加されません: {reason}',
+    wikiFoldersTwins: '別の Wiki フォルダーにもあります: {pages}',
     wikiFoldersTestRefused: '行 {row} はこのフォルダーに一致しますが、追加されません: {reason}',
     wikiFoldersReasonConfig: 'Obsidian の設定フォルダー内にあります',
     wikiFoldersReasonReserved: '予約されたフォルダー名を含みます (entities、concepts、sources、schema、contradictions)',

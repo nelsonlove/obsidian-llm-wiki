@@ -272,6 +272,7 @@ export const ZH_TEXTS = {
     wikiFoldersTestReserved: '不是 Wiki 文件夹：entities、concepts、sources、schema 和 contradictions 是保留名称',
     wikiFoldersTestNone: '没有任何行负责此文件夹',
     wikiFoldersRefused: '{path} 未添加：{reason}',
+    wikiFoldersTwins: '其他 Wiki 文件夹中也有：{pages}',
     wikiFoldersTestRefused: '行 {row} 匹配此文件夹，但未添加：{reason}',
     wikiFoldersReasonConfig: '它位于 Obsidian 配置文件夹中',
     wikiFoldersReasonReserved: '它包含保留的文件夹名称（entities、concepts、sources、schema、contradictions）',

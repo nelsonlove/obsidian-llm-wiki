@@ -28,6 +28,7 @@ import {
   claimingRow,
   listVaultFolders,
   rowMatchPreview,
+  rowTwinPages,
   type RootRefusal,
   type RowClaim,
 } from '../../core/wiki-roots';
@@ -51,6 +52,15 @@ export function refusedStatusText(getText: GetText, refused: ReadonlyArray<{ pat
   if (!first) return '';
   const more = refused.length > 1 ? ` (+${refused.length - 1})` : '';
   return fillText(getText('wikiFoldersRefused'), { path: first.path, reason: getText(REASON_KEYS[first.reason]) }) + more;
+}
+
+/** The row status warning for page names (`entities|concepts/<slug>`) that
+ *  the row's folders share with another wiki folder: the first few and how
+ *  many more. Empty when there are none. The row is not refused. */
+export function twinStatusText(getText: GetText, twins: readonly string[]): string {
+  if (twins.length === 0) return '';
+  const more = twins.length > PREVIEW_SAMPLE ? ` (+${twins.length - PREVIEW_SAMPLE})` : '';
+  return fillText(getText('wikiFoldersTwins'), { pages: twins.slice(0, PREVIEW_SAMPLE).join(', ') }) + more;
 }
 
 /** A row as the user knows it: its value in quotes, and its description
@@ -143,6 +153,7 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
   let refreshTest = (): void => {};
   const setRows = (next: WikiFolderRow[]): void => { tempSettings.wikiFolderRows = next; refreshTest(); };
   const allFolders = listVaultFolders(tab.app);
+  const pagePaths = tab.app.vault.getMarkdownFiles().map(f => f.path);
 
   new Setting(containerEl)
     .setName(tab.getText('wikiFoldersHeading'))
@@ -191,7 +202,10 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
             });
           // Why a matched folder is not a wiki folder, when one is not.
           const refused = refusedStatusText(key => tab.getText(key), preview.refused);
-          statusEl.setText(refused ? `${matched}. ${refused}` : matched);
+          // The same page name here and in another wiki folder: a warning only.
+          const twins = twinStatusText(key => tab.getText(key), rowTwinPages(
+            tempSettings.wikiFolder, rows(), index, allFolders, pagePaths, tab.app.vault.configDir));
+          statusEl.setText([matched, refused, twins].filter(s => s.length > 0).join('. '));
         }
       };
       statusUpdaters.push(updateStatus);

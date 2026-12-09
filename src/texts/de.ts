@@ -273,6 +273,7 @@ export const DE_TEXTS = {
     wikiFoldersTestReserved: 'Kein Wiki-Ordner: entities, concepts, sources, schema und contradictions sind reservierte Namen',
     wikiFoldersTestNone: 'Keine Zeile beansprucht diesen Ordner',
     wikiFoldersRefused: '{path} wird nicht hinzugefügt: {reason}',
+    wikiFoldersTwins: 'Auch in einem anderen Wiki-Ordner: {pages}',
     wikiFoldersTestRefused: 'Zeile {row} passt auf diesen Ordner, aber er wird nicht hinzugefügt: {reason}',
     wikiFoldersReasonConfig: 'er liegt im Obsidian-Konfigurationsordner',
     wikiFoldersReasonReserved: 'er hat einen reservierten Ordnernamen (entities, concepts, sources, schema, contradictions)',

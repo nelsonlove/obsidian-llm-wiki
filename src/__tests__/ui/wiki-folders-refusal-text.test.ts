@@ -10,7 +10,7 @@ vi.mock('obsidian', () => ({
   TFolder: class {},
 }));
 
-import { refusedStatusText, claimText, createTestBox } from '../../ui/settings-sections/wiki-folders-section';
+import { refusedStatusText, twinStatusText, claimText, createTestBox } from '../../ui/settings-sections/wiki-folders-section';
 import { TEXTS } from '../../texts';
 
 const getText = (key: keyof typeof TEXTS.en): string => String(TEXTS.en[key]);
@@ -27,6 +27,16 @@ describe('wiki folders: refusal text', () => {
       { path: 'x/sources', reason: 'reserved' },
       { path: 'topics', reason: 'nested' },
     ])).toBe('.obsidian is not added: it is in the Obsidian config folder (+2)');
+  });
+
+  // Review of PR #2, round 9, item 2: the row status warns of page names the
+  // row's folders share with another wiki folder, the first few and a count.
+  it('the row status names the shared page names, and is empty with none', () => {
+    expect(twinStatusText(getText, [])).toBe('');
+    expect(twinStatusText(getText, ['concepts/beta', 'entities/alpha']))
+      .toBe('Also in another wiki folder: concepts/beta, entities/alpha');
+    expect(twinStatusText(getText, ['concepts/a', 'concepts/b', 'concepts/c', 'concepts/d', 'concepts/e']))
+      .toBe('Also in another wiki folder: concepts/a, concepts/b, concepts/c (+2)');
   });
 
   // Review of PR #2, round 5, finding 8: a path is put in as it is.

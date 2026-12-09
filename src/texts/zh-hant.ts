@@ -272,6 +272,7 @@ export const ZH_HANT_TEXTS = {
     wikiFoldersTestReserved: '不是 Wiki 資料夾：entities、concepts、sources、schema 和 contradictions 是保留名稱',
     wikiFoldersTestNone: '沒有任何列負責此資料夾',
     wikiFoldersRefused: '{path} 未加入：{reason}',
+    wikiFoldersTwins: '其他 Wiki 資料夾中也有：{pages}',
     wikiFoldersTestRefused: '列 {row} 符合此資料夾，但未加入：{reason}',
     wikiFoldersReasonConfig: '它位於 Obsidian 設定資料夾中',
     wikiFoldersReasonReserved: '它包含保留的資料夾名稱（entities、concepts、sources、schema、contradictions）',

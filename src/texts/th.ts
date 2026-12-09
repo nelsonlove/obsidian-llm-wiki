@@ -281,6 +281,7 @@ export const TH_TEXTS = {
     wikiFoldersTestReserved: 'ไม่ใช่โฟลเดอร์วิกิ: entities, concepts, sources, schema และ contradictions เป็นชื่อที่สงวนไว้',
     wikiFoldersTestNone: 'ไม่มีแถวใดเป็นเจ้าของโฟลเดอร์นี้',
     wikiFoldersRefused: 'ไม่ได้เพิ่ม {path}: {reason}',
+    wikiFoldersTwins: 'มีอยู่ในโฟลเดอร์วิกิอื่นด้วย: {pages}',
     wikiFoldersTestRefused: 'แถว {row} ตรงกับโฟลเดอร์นี้ แต่ไม่ได้เพิ่มโฟลเดอร์: {reason}',
     wikiFoldersReasonConfig: 'อยู่ในโฟลเดอร์การตั้งค่าของ Obsidian',
     wikiFoldersReasonReserved: 'มีชื่อโฟลเดอร์ที่สงวนไว้ (entities, concepts, sources, schema, contradictions)',

@@ -291,6 +291,7 @@ export const RU_TEXTS = {
     wikiFoldersTestReserved: 'Это не папка Wiki: entities, concepts, sources, schema и contradictions — зарезервированные имена',
     wikiFoldersTestNone: 'Ни одна строка не занимает эту папку',
     wikiFoldersRefused: '{path} не добавлена: {reason}',
+    wikiFoldersTwins: 'Есть и в другой папке Wiki: {pages}',
     wikiFoldersTestRefused: 'Строка {row} совпадает с этой папкой, но папка не добавлена: {reason}',
     wikiFoldersReasonConfig: 'она находится в папке настроек Obsidian',
     wikiFoldersReasonReserved: 'в ней есть зарезервированное имя папки (entities, concepts, sources, schema, contradictions)',
