@@ -101,10 +101,10 @@ const ALLOWED: Record<string, string> = {
   'wiki/wiki-engine.ts:431': 'multiroot',
   'wiki/wiki-engine.ts:432': 'multiroot',
   'wiki/wiki-engine.ts:433': 'sources',
-  'wiki/wiki-engine.ts:699': 'sources',
-  'wiki/wiki-engine.ts:2408': 'structure',
-  'wiki/wiki-engine.ts:2409': 'structure',
-  'wiki/wiki-engine.ts:3056': 'multiroot',
+  'wiki/wiki-engine.ts:706': 'sources',
+  'wiki/wiki-engine.ts:2415': 'structure',
+  'wiki/wiki-engine.ts:2416': 'structure',
+  'wiki/wiki-engine.ts:3063': 'multiroot',
 };
 
 function hits(): string[] {

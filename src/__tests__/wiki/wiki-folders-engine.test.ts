@@ -77,6 +77,21 @@ describe('wiki folders through the engine', () => {
     expect(two.files.get('wiki/notes/p.md')).toBe('# P\n\nSee [[wiki/entities/alpha|Alpha]] and [[sources/s]].\n');
   });
 
+  // Review of PR #2, round 8, finding 3: a run takes the wiki folders from
+  // the engine's cache, with no second folder walk.
+  it('a filing run is seeded from the cached wiki folders', () => {
+    const h = createWikiEngineHarness({
+      files: baseFiles,
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    });
+    const cached = h.engine.getWikiRoots();
+    const scans = h.stats.vaultMarkdownScans;
+    const engine = h.engine as unknown as { startFilingRun(): void; filingRun?: { roots?: unknown } };
+    engine.startFilingRun();
+    expect(engine.filingRun?.roots).toBe(cached);
+    expect(h.stats.vaultMarkdownScans).toBe(scans);
+  });
+
   // Review of PR #2, round 8, finding 4: a new page's folder is made just
   // before the page is created, and only then.
   it('a new page in a folder the vault does not have gets the folder first', async () => {

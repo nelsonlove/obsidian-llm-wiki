@@ -464,6 +464,13 @@ export class WikiEngine {
     }
   }
 
+  /** Fresh filing-run state, its wiki folders taken from the engine's cache
+   *  (a run left over from before does not supply them). */
+  private startFilingRun(): void {
+    this.filingRun = undefined;
+    this.filingRun = { ...createFilingRunState(), roots: this.getWikiRoots() };
+  }
+
   /** This engine as the holder of the wiki-folder cache (`heldWikiRootPaths`). */
   private heldRoots(): WikiRootsSource {
     return { app: this.app, settings: this.settings, wikiEngine: this };
@@ -2231,7 +2238,7 @@ export class WikiEngine {
     // the command that hands one path to `ingestSource`.
     this.ctx.granularity = resolveGranularity(this.settings, ingestModeOf(opts?.batchCtx));
     // The filing step's run state: wiki folders computed once, fresh claims.
-    this.filingRun = { ...createFilingRunState(), roots: getWikiRoots(this.app, this.settings) };
+    this.startFilingRun();
     this.runInteractive = opts?.interactive === true || opts?.userStarted === true;
 
     // Setup cancellation support
