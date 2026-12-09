@@ -494,4 +494,20 @@ describe('updateRelatedPage — other wiki folders', () => {
     expect(result).toBeNull();
     expect(ctx.written.get(NOTE)).toBe(EXISTING_FM);
   });
+
+  // Review of PR #2, round 7, finding 2: a title in the home folder and in
+  // another wiki folder updates the home page, whatever the list order.
+  it('prefers the home page over a same-title page in another folder', async () => {
+    const HOME = `wiki/entities/${PAGE_TITLE}.md`;
+    const ctx = makeOtherCtx([
+      { path: OTHER, basename: PAGE_TITLE },
+      { path: HOME, basename: PAGE_TITLE },
+    ]);
+    ctx.written.set(HOME, EXISTING_FM);
+    ctx.app.vault.getAbstractFileByPath = (p: string): unknown =>
+      p === OTHER || p === HOME ? Object.assign(new TFile(), { path: p, basename: PAGE_TITLE }) : null;
+    const result = await updateRelatedPage(ctx, PAGE_TITLE, makeAnalysis(PAGE_TITLE), { path: 'p.md', basename: 'p' });
+    expect(result).toBe(HOME);
+    expect(ctx.written.get(OTHER)).toBe(EXISTING_FM);
+  });
 });

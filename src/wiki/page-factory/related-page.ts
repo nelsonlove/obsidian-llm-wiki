@@ -82,9 +82,14 @@ export async function updateRelatedPage(
     `${root}/${WIKI_SUBFOLDERS.entities}/`,
     `${root}/${WIKI_SUBFOLDERS.concepts}/`,
   ]);
-  const page = existingPages.find(
-    p => p.title === pageName && relatedFolders.some(folder => p.path.startsWith(folder)),
-  );
+  // Home first, then the other wiki folders in their order: a title in two
+  // folders updates the home page, whatever order the index lists them in.
+  const byTitle = existingPages.filter(p => p.title === pageName);
+  let page: (typeof existingPages)[number] | undefined;
+  for (const folder of relatedFolders) {
+    page = byTitle.find(p => p.path.startsWith(folder));
+    if (page) break;
+  }
 
   if (!page) {
     console.debug('Related page not found:', pageName);
