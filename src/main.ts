@@ -1,4 +1,4 @@
-import { Plugin, Notice } from 'obsidian';
+import { Plugin, Notice, TFolder, type TAbstractFile } from 'obsidian';
 
 import {
   LLMWikiSettings,
@@ -142,6 +142,8 @@ export class LLMWikiPlugin extends Plugin {
       (report: IngestReport) => this.onIngestDoneDispatch(report),
       (typeof activeWindow !== 'undefined' ? activeWindow.crypto : undefined)?.subtle
     );
+
+    this.registerWikiRootEvents();
 
     // #164: when an interactive ingest hits a duplicate, ask the user whether to
     // re-ingest. Folder/watcher ingests leave this unused and auto-skip.
@@ -381,6 +383,20 @@ export class LLMWikiPlugin extends Plugin {
       }
     }
     if (changed) void this.saveSettings();
+  }
+
+  /**
+   * One wiki across several folders: the engine caches which folders are wiki
+   * folders between runs. A folder made, removed or renamed can change that
+   * (a glob or regex row may now match it), so the cache is dropped.
+   */
+  registerWikiRootEvents(): void {
+    const onFolder = (file: TAbstractFile): void => {
+      if (file instanceof TFolder) this.wikiEngine?.invalidateWikiRoots();
+    };
+    this.registerEvent(this.app.vault.on('create', onFolder));
+    this.registerEvent(this.app.vault.on('delete', onFolder));
+    this.registerEvent(this.app.vault.on('rename', onFolder));
   }
 
   async saveSettings() {

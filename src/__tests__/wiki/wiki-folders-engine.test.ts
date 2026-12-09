@@ -56,6 +56,33 @@ describe('wiki folders through the engine', () => {
     ]);
   });
 
+  // Review of PR #2, round 2, finding 7: between runs the wiki folders are
+  // computed once, and computed again after a settings or folder change.
+  it('caches the wiki folders until the rows or the vault folders change', () => {
+    const h = createWikiEngineHarness({
+      files: baseFiles,
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    });
+    const engine = h.engine as unknown as {
+      settings: Record<string, unknown>;
+      getWikiRootPaths(): string[];
+      invalidateWikiRoots(): void;
+      updateSettings(s: unknown): boolean;
+    };
+    const scans = () => h.stats.vaultMarkdownScans;
+    expect(engine.getWikiRootPaths()).toEqual(['wiki', 'topics/music']);
+    const afterFirst = scans();
+    engine.getWikiRootPaths();
+    expect(scans()).toBe(afterFirst);
+
+    engine.invalidateWikiRoots();
+    engine.getWikiRootPaths();
+    expect(scans()).toBe(afterFirst + 1);
+
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: [] });
+    expect(engine.getWikiRootPaths()).toEqual(['wiki']);
+  });
+
   // Review of PR #2, finding 9: a page written in another wiki folder during a
   // run joins the run's co-citation graph, keyed by its link form.
   it('a page written in another wiki folder joins the co-citation run', () => {

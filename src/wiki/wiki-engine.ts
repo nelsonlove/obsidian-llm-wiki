@@ -35,7 +35,7 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
-import { getWikiRootPaths, getWikiRoots, resolveWikiRelPath, rootOf, wikiRelPath } from '../core/wiki-roots';
+import { getWikiRoots, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot } from '../core/wiki-roots';
 import { createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
@@ -320,6 +320,7 @@ export class WikiEngine {
       confirmFiling: request => this.confirmFiling(request),
       isInteractiveRun: () => this.runInteractive,
       getFilingRun: () => this.filingRun,
+      getWikiRoots: () => this.getWikiRoots(),
       onProgress: msg => this.notifyProgress(msg),
       onDone: report => this.onDone?.(report),
     };
@@ -437,9 +438,27 @@ export class WikiEngine {
 
   /** The wiki folders, home first. With no extra rows: the home folder alone. */
   getWikiRootPaths(): string[] {
-    // An ingest run computes the folders once (`filingRun.roots`).
+    return this.getWikiRoots().map(r => r.path);
+  }
+
+  /**
+   * The wiki folders, home first. An ingest run computes them once
+   * (`filingRun.roots`); between runs they are cached here and dropped by a
+   * settings change (`updateSettings`) or a folder create, delete or rename
+   * (`invalidateWikiRoots`, wired in main.ts).
+   */
+  getWikiRoots(): WikiRoot[] {
     const runRoots = this.filingRun?.roots;
-    return runRoots ? runRoots.map(r => r.path) : getWikiRootPaths(this.app, this.settings);
+    if (runRoots) return runRoots;
+    this.rootsCache ??= getWikiRoots(this.app, this.settings);
+    return this.rootsCache;
+  }
+
+  private rootsCache: WikiRoot[] | null = null;
+
+  /** Drop the cached wiki folders: a vault folder was made, removed or renamed. */
+  invalidateWikiRoots(): void {
+    this.rootsCache = null;
   }
 
   /**
@@ -580,6 +599,7 @@ export class WikiEngine {
     this.ctx.settings = settings;
     this.lastRootsChanged = wikiFolderChanged || rowsChanged;
     if (this.lastRootsChanged) {
+      this.rootsCache = null;
       this.invalidatePageCaches();
     }
     return wikiFolderChanged;

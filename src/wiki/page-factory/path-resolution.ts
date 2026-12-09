@@ -116,6 +116,9 @@ export interface PathResolutionContext extends AliasesContext {
   getAbortSignal?: () => AbortSignal | undefined;
   /** State the filing step keeps for one ingest run; see `FilingRunState`. */
   getFilingRun?: () => FilingRunState | undefined;
+  /** The wiki folders as the engine holds them between runs (cached, and
+   *  dropped on a settings or folder change). Without it they are computed. */
+  getWikiRoots?: () => WikiRoot[];
 }
 
 /**
@@ -197,8 +200,10 @@ function renderFolderChoice(
     let line = `- folder: ${r.path}`;
     if (r.description.trim().length > 0) line += `\n  description: ${r.description.trim()}`;
     if (withTitles) {
+      // Wiki pages only: a source page, or a note of the user's in another
+      // wiki folder, is not an example of what the folder files.
       const titles = pages
-        .filter(p => p.path.startsWith(`${r.path}/`))
+        .filter(p => p.path.startsWith(`${r.path}/entities/`) || p.path.startsWith(`${r.path}/concepts/`))
         .slice(0, FILING_SAMPLE_TITLES)
         .map(p => p.title);
       if (titles.length > 0) line += `\n  sample titles: ${titles.join(', ')}`;
@@ -215,11 +220,18 @@ async function existingInOtherRoots(
   roots: readonly WikiRoot[],
   rel: string,
 ): Promise<string[]> {
+  // The vault's file index answers without a read; a context without one
+  // (some tests, a bare caller) reads the file.
+  const vault = (ctx.app as { vault?: { getAbstractFileByPath?: (p: string) => unknown } } | null)?.vault;
+  const indexed = typeof vault?.getAbstractFileByPath === 'function'
+    ? (p: string) => vault.getAbstractFileByPath!(p) !== null
+    : null;
   const found: string[] = [];
   for (const root of roots) {
     if (root.home) continue;
     const path = `${root.path}/${rel}`;
-    if ((await ctx.tryReadFile(path)) !== null) found.push(path);
+    const exists = indexed ? indexed(path) : (await ctx.tryReadFile(path)) !== null;
+    if (exists) found.push(path);
   }
   return found;
 }
@@ -413,7 +425,7 @@ export async function resolvePagePath(
   // `roots` is the home folder alone and nothing below changes. A run
   // computes them once.
   const run = ctx.getFilingRun?.();
-  const roots = run?.roots ?? getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
+  const roots = run?.roots ?? ctx.getWikiRoots?.() ?? getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
   if (!run || roots.length <= 1) return resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
 
   // Several folders: the page factory resolves pages in parallel, and two

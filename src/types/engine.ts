@@ -100,6 +100,8 @@ export interface EngineContext {
     claims: Map<string, Promise<string | null>>;
     sourceFolders: Map<string, string | null>;
   } | undefined;
+  /** The wiki folders as the engine caches them between runs. */
+  getWikiRoots?: () => Array<{ path: string; home: boolean; description: string; rowId?: string; rowIndex?: number }>;
   onProgress?: (message: string) => void;
   onDone?: (report: IngestReport) => void;
 }

@@ -222,6 +222,57 @@ describe('filing — several wiki folders', () => {
     expect(calls[0].content).not.toContain('A, B, C, D, E, F');
   });
 
+  // Review of PR #2, round 2, finding 6: only wiki pages are samples.
+  it('sample titles come only from entities/ and concepts/ pages', async () => {
+    const { ctx, calls } = makeCtx({
+      rows: [musicRow],
+      pages: [
+        { path: 'topics/music/rehearsal notes.md', title: 'Rehearsal notes', wikiLink: '' },
+        { path: 'wiki/sources/Liner notes.md', title: 'Liner notes', wikiLink: '' },
+        { path: 'topics/music/entities/Bass.md', title: 'Bass', wikiLink: '' },
+        { path: 'wiki/concepts/Tempo.md', title: 'Tempo', wikiLink: '' },
+      ],
+      settings: { wikiFilingSampleTitles: true },
+      reply: '{"match": false, "path": null, "folder": "topics/music"}',
+    });
+    await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(calls[0].content).toContain('- folder: topics/music\n  description: Songs and players\n  sample titles: Bass\n');
+    expect(calls[0].content).toContain('- folder: wiki\n  sample titles: Tempo\n');
+    expect(calls[0].content).not.toContain('Rehearsal notes');
+    expect(calls[0].content).not.toContain('Liner notes');
+  });
+
+  // Review of PR #2, round 2, finding 7: existence is checked in the vault's
+  // file index, not by reading the file.
+  it('checks another folder for the slug by the vault index, without a read', async () => {
+    const { ctx, calls, reads } = makeCtx({ rows: [musicRow] });
+    (ctx as { app: unknown }).app = {
+      vault: {
+        getMarkdownFiles: () => [],
+        getAbstractFileByPath: (p: string) => (p === 'topics/music/entities/Saxophone.md' ? { path: p } : null),
+      },
+    };
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+    expect(calls).toHaveLength(0);
+    expect(reads).not.toContain('topics/music/entities/Saxophone.md');
+  });
+
+  it('uses the engine\'s wiki folders outside a run, when it gives them', async () => {
+    let computed = 0;
+    const { ctx } = makeCtx({ rows: [musicRow], files: { 'topics/music/entities/Saxophone.md': '# S' } });
+    (ctx as { getWikiRoots?: unknown }).getWikiRoots = () => {
+      computed += 1;
+      return [
+        { path: 'wiki', home: true, description: '' },
+        { path: 'topics/music', home: false, description: '' },
+      ];
+    };
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+    expect(computed).toBe(1);
+  });
+
   it('finds an existing page in another folder by its slug, with no call', async () => {
     const { ctx, calls } = makeCtx({
       rows: [musicRow],
@@ -414,7 +465,7 @@ describe('classification moves stay inside the page\'s own folder', () => {
     (ctx as { app: unknown }).app = {
       vault: {
         getMarkdownFiles: () => [],
-        getAbstractFileByPath: (p: string) => ({ path: p }),
+        getAbstractFileByPath: (p: string) => (p in files ? { path: p } : null),
       },
       fileManager: {
         renameFile: async (f: { path: string }, to: string) => {
