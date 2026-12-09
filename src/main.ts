@@ -45,7 +45,7 @@ import { IngestQueue } from './core/ingest-queue';
 import { decideProgressDisplay, noticeWithStage, ProgressScope } from './core/progress-notification';
 import { WikiEngine } from './wiki/wiki-engine';
 import { QueryView, VIEW_TYPE_QUERY } from './wiki/query-engine';
-import { IngestReportModal, ConfirmModal, FilingConfirmModal } from './ui/modals';
+import { IngestReportModal, ConfirmModal, FilingConfirmModal, filingConfirmBody } from './ui/modals';
 import { SchemaManager } from './schema/schema-manager';
 import { AutoMaintainManager } from './schema/auto-maintain';
 
@@ -167,9 +167,7 @@ export class LLMWikiPlugin extends Plugin {
         folders: request.folders,
         texts: {
           title: getText(lang, 'wikiFilingModalTitle'),
-          body: getText(lang, 'wikiFilingModalDesc')
-            .replace('{type}', request.pageType)
-            .replace('{name}', request.name),
+          body: filingConfirmBody(lang, request.pageType, request.name),
           suggested: getText(lang, 'wikiFilingModalSuggested'),
           confirm: getText(lang, 'wikiFilingModalConfirm'),
         },

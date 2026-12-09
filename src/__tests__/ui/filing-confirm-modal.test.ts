@@ -3,7 +3,7 @@
 // asks many times does not pile listeners on one signal.
 
 import { describe, it, expect, vi } from 'vitest';
-import { FilingConfirmModal } from '../../ui/modals/FilingConfirmModal-class';
+import { FilingConfirmModal, filingConfirmBody } from '../../ui/modals/FilingConfirmModal-class';
 
 function makeModal(signal: AbortSignal) {
   const onChoice = vi.fn();
@@ -39,5 +39,15 @@ describe('FilingConfirmModal abort listener', () => {
     modal.open();
     controller.abort();
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Review of PR #2, round 4, finding 5: the page type is translated.
+describe('filingConfirmBody', () => {
+  it('names the page type in the user\'s language', () => {
+    expect(filingConfirmBody('de', 'entity', 'Saxophon'))
+      .toBe('Das Modell schlägt einen Wiki-Ordner für die neue Seite „Saxophon“ (Entität) vor.');
+    expect(filingConfirmBody('fr', 'concept', 'Swing'))
+      .toBe('Le modèle propose un dossier wiki pour la nouvelle page « Swing » (Concept).');
   });
 });

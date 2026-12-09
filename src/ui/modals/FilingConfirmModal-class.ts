@@ -7,6 +7,14 @@
 // then keeps the model's pick).
 
 import { App, Modal, Setting } from 'obsidian';
+import { getText } from '../../core/i18n';
+
+/** The modal's body: the page's name and its type, both in the user's
+ *  language (the type label is the one the ingest report uses). */
+export function filingConfirmBody(language: string, pageType: 'entity' | 'concept', name: string): string {
+  const type = getText(language, pageType === 'entity' ? 'ingestItemTypeEntity' : 'ingestItemTypeConcept');
+  return getText(language, 'wikiFilingModalDesc').replace('{type}', type).replace('{name}', name);
+}
 
 export interface FilingConfirmTexts {
   title: string;
