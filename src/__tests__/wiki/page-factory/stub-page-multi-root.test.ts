@@ -25,6 +25,23 @@ describe('dissent stubs across wiki folders', () => {
     expect(resolve('Rehearsal notes')).toBe('none');
   });
 
+  // Review of PR #2, round 4, finding 7: the home page wins a tie with
+  // another wiki folder; a tie inside one tier stays ambiguous.
+  it('a name held by the home folder and another wiki folder is a match', () => {
+    const resolve = buildStubIdentityResolver(
+      [
+        { path: 'topics/music/entities/Ada Quill.md', title: 'Ada Quill' },
+        { path: 'wiki/entities/Ada Quill.md', title: 'Ada Quill' },
+        { path: 'topics/music/entities/Bo Lantern.md', title: 'Bo Lantern' },
+        { path: 'topics/food/entities/Bo Lantern.md', title: 'Bo Lantern' },
+      ],
+      'wiki',
+      ['topics/music', 'topics/food'],
+    );
+    expect(resolve('Ada Quill')).toBe('match');
+    expect(resolve('Bo Lantern')).toBe('ambiguous');
+  });
+
   it('no stub is written when the slug is taken in another wiki folder', async () => {
     const existing = new Set(['topics/music/entities/Ada-Quill.md']);
     const written: string[] = [];

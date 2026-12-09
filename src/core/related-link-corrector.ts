@@ -76,24 +76,10 @@ export interface ExistingPageRef {
 export function buildVaultResolver(
   vaultIndex?: { wikiFolder: string; pages: ExistingPageRef[] },
 ): (name: string) => string | undefined {
-  const pathByTitle = new Map<string, string>();
-  const pathByAlias = new Map<string, string>();
-  const ambiguousTitles = new Set<string>();
-  const ambiguousAliases = new Set<string>();
+  const titles = newNameTiers();
+  const aliases = newNameTiers();
   if (vaultIndex) {
     const prefix = vaultIndex.wikiFolder + '/';
-    const register = (
-      raw: string,
-      relPath: string,
-      into: Map<string, string>,
-      clash: Set<string>,
-    ) => {
-      const s = slugify(raw, false);
-      if (!s) return;
-      const prev = into.get(s);
-      if (prev && prev !== relPath) { clash.add(s); return; }
-      into.set(s, relPath);
-    };
     for (const page of vaultIndex.pages) {
       if (!page.path.startsWith(prefix)) {
         // A page in another wiki folder (`core/wiki-roots.ts`): linked by its
@@ -102,32 +88,63 @@ export function buildVaultResolver(
         // one of them.
         const fullRel = page.path.replace(/\.md$/, '');
         if (!/\/(entities|concepts)\//.test(fullRel)) continue;
-        register(page.title, fullRel, pathByTitle, ambiguousTitles);
-        for (const alias of page.aliases ?? []) {
-          register(alias, fullRel, pathByAlias, ambiguousAliases);
-        }
+        registerName(titles, page.title, fullRel, false);
+        for (const alias of page.aliases ?? []) registerName(aliases, alias, fullRel, false);
         continue;
       }
       const relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
       // sources/ is never a body-link target (constraints.ts), and
       // contradictions/ pages are not referenced by name.
       if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
-      register(page.title, relPath, pathByTitle, ambiguousTitles);
-      for (const alias of page.aliases ?? []) {
-        register(alias, relPath, pathByAlias, ambiguousAliases);
-      }
+      registerName(titles, page.title, relPath, true);
+      for (const alias of page.aliases ?? []) registerName(aliases, alias, relPath, true);
     }
   }
   return (name: string): string | undefined => {
     const s = slugify(name, false);
     if (!s) return undefined;
-    if (!ambiguousTitles.has(s)) {
-      const byTitle = pathByTitle.get(s);
-      if (byTitle) return byTitle;
-    }
-    if (!ambiguousAliases.has(s)) return pathByAlias.get(s);
-    return undefined;
+    // An ambiguous title (null) falls through to the aliases, as before.
+    return lookupName(titles, s) ?? lookupName(aliases, s) ?? undefined;
   };
+}
+
+/**
+ * Names to paths in two tiers: the home wiki folder, then every other wiki
+ * folder (`core/wiki-roots.ts`). A name the home folder holds once resolves
+ * there, whatever another folder holds: it is ambiguous only by the other
+ * folder, and the home page is the wiki's own. Two pages of one name in the
+ * same tier stay ambiguous.
+ */
+export interface NameTiers {
+  home: Map<string, string>;
+  homeClash: Set<string>;
+  other: Map<string, string>;
+  otherClash: Set<string>;
+}
+
+export function newNameTiers(): NameTiers {
+  return { home: new Map(), homeClash: new Set(), other: new Map(), otherClash: new Set() };
+}
+
+/** Register `raw` (slugged, case-folded) for `relPath` in the home or the other tier. */
+export function registerName(tiers: NameTiers, raw: string, relPath: string, home: boolean): void {
+  const s = slugify(raw, false);
+  if (!s) return;
+  const into = home ? tiers.home : tiers.other;
+  const clash = home ? tiers.homeClash : tiers.otherClash;
+  const prev = into.get(s);
+  if (prev && prev !== relPath) { clash.add(s); return; }
+  into.set(s, relPath);
+}
+
+/** The path for slug `s`: home tier first. `null` when the first tier that
+ *  holds it holds it twice; `undefined` when no tier holds it. */
+export function lookupName(tiers: NameTiers, s: string): string | null | undefined {
+  if (tiers.homeClash.has(s)) return null;
+  const home = tiers.home.get(s);
+  if (home) return home;
+  if (tiers.otherClash.has(s)) return null;
+  return tiers.other.get(s);
 }
 
 export interface VaultIndex { wikiFolder: string; pages: ExistingPageRef[] }

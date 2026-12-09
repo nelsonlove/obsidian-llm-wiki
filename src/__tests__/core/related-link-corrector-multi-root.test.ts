@@ -38,4 +38,49 @@ describe('buildVaultResolver across wiki folders', () => {
     expect(r.content).toBe('See [[topics/music/entities/beta|beta]].');
     expect(r.moved).toBe(1);
   });
+
+  // Review of PR #2, round 4, finding 7: a title that is ambiguous only
+  // because another wiki folder has it too resolves to the home page.
+  it('prefers the home page when another wiki folder has the same title', () => {
+    const resolve = buildVaultResolver({
+      wikiFolder: 'wiki',
+      pages: [
+        { path: 'topics/music/entities/bass.md', title: 'bass', aliases: ['Low End'] },
+        { path: 'wiki/entities/bass.md', title: 'bass', aliases: ['Low End'] },
+      ],
+    });
+    expect(resolve('bass')).toBe('entities/bass');
+    expect(resolve('Low End')).toBe('entities/bass');
+    const r = repointFolderTypedLinks('See [[concepts/bass]].', {
+      wikiFolder: 'wiki',
+      pages: [
+        { path: 'topics/music/entities/bass.md', title: 'bass', aliases: [] },
+        { path: 'wiki/entities/bass.md', title: 'bass', aliases: [] },
+      ],
+    });
+    expect(r.content).toBe('See [[entities/bass|bass]].');
+  });
+
+  it('two pages of one name in two other wiki folders stay ambiguous', () => {
+    const resolve = buildVaultResolver({
+      wikiFolder: 'wiki',
+      pages: [
+        { path: 'topics/music/entities/bass.md', title: 'bass', aliases: [] },
+        { path: 'topics/fish/entities/bass.md', title: 'bass', aliases: [] },
+      ],
+    });
+    expect(resolve('bass')).toBeUndefined();
+  });
+
+  it('two home pages of one name stay ambiguous, whatever another folder holds', () => {
+    const resolve = buildVaultResolver({
+      wikiFolder: 'wiki',
+      pages: [
+        { path: 'wiki/entities/bass.md', title: 'bass', aliases: [] },
+        { path: 'wiki/concepts/bass.md', title: 'bass', aliases: [] },
+        { path: 'topics/music/entities/bass.md', title: 'bass', aliases: [] },
+      ],
+    });
+    expect(resolve('bass')).toBeUndefined();
+  });
 });

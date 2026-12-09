@@ -31,6 +31,7 @@
 import type { EntityInfo, ConceptInfo } from '../../types';
 import type { StubCandidate, StubIdentity } from '../../core/candidate-gate';
 import { slugify } from '../../core/slug';
+import { lookupName, newNameTiers, registerName } from '../../core/related-link-corrector';
 import { selectDomains } from '../../core/domain-axis';
 import { localDateStamp } from '../../core/format';
 import { serializeFrontmatter } from '../../core/frontmatter';
@@ -57,20 +58,14 @@ export function buildStubIdentityResolver(
   otherRoots: readonly string[] = [],
 ): (name: string) => StubIdentity {
   const prefix = wikiFolder + '/';
-  const pathByTitle = new Map<string, string>();
-  const pathByAlias = new Map<string, string>();
-  const ambiguousTitles = new Set<string>();
-  const ambiguousAliases = new Set<string>();
-  const register = (raw: string, relPath: string, into: Map<string, string>, clash: Set<string>) => {
-    const s = slugify(raw, false);
-    if (!s) return;
-    const prev = into.get(s);
-    if (prev && prev !== relPath) { clash.add(s); return; }
-    into.set(s, relPath);
-  };
+  // Two tiers, as `buildVaultResolver` keeps them: a name the home folder
+  // holds once is a match even when another wiki folder holds it too.
+  const titles = newNameTiers();
+  const aliases = newNameTiers();
   for (const page of pages) {
     let relPath: string;
-    if (page.path.startsWith(prefix)) {
+    const home = page.path.startsWith(prefix);
+    if (home) {
       relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
       if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
     } else {
@@ -81,19 +76,18 @@ export function buildStubIdentityResolver(
       if (!inRoot) continue;
       relPath = page.path.replace(/\.md$/, '');
     }
-    register(page.title, relPath, pathByTitle, ambiguousTitles);
-    for (const alias of page.aliases ?? []) {
-      register(alias, relPath, pathByAlias, ambiguousAliases);
-    }
+    registerName(titles, page.title, relPath, home);
+    for (const alias of page.aliases ?? []) registerName(aliases, alias, relPath, home);
   }
   return (name: string): StubIdentity => {
     const s = slugify(name, false);
     if (!s) return 'none';
-    if (ambiguousTitles.has(s)) return 'ambiguous';
-    if (pathByTitle.has(s)) return 'match';
-    if (ambiguousAliases.has(s)) return 'ambiguous';
-    if (pathByAlias.has(s)) return 'match';
-    return 'none';
+    const byTitle = lookupName(titles, s);
+    if (byTitle === null) return 'ambiguous';
+    if (byTitle !== undefined) return 'match';
+    const byAlias = lookupName(aliases, s);
+    if (byAlias === null) return 'ambiguous';
+    return byAlias !== undefined ? 'match' : 'none';
   };
 }
 
