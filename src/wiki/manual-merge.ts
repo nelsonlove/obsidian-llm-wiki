@@ -35,6 +35,7 @@ import {
   rebuildReference,
   tableVariant,
   countFrontmatterLinksTo,
+  countTextLinksTo,
   chooseLinkpath,
   planSourcesRetarget,
   applySourcesEdits,
@@ -46,11 +47,21 @@ import {
   type FileEdit,
   type InFileReference,
   type RetargetDeps,
+  type RetargetFile,
+  type RetargetVault,
 } from '../core/link-retarget';
 import { canonicalPagePath } from './lint/merge-duplicates';
 
 /** What the merge reads and writes through. No LLM client is part of it. */
 export interface ManualMergeDeps extends RetargetDeps {
+  /** `getFiles` lists every file, canvases included; without it no canvas is checked. */
+  vault: RetargetVault & { getFiles?(): RetargetFile[] };
+  /**
+   * False when the metadata cache has not yet read the file as it is now, so
+   * its links may be missing from the cache. Without it the cache is trusted.
+   */
+  isIndexed?(file: RetargetFile): boolean;
+  /** Reads any file by path, a canvas included. */
   tryReadFile(path: string): Promise<string | null>;
   createOrUpdateFile(path: string, content: string): Promise<void>;
   deleteFile(path: string): Promise<void>;
@@ -112,11 +123,15 @@ export interface ManualMergePlan {
   linkEdits: FileEdit[];
   /** `sources:` entries planned for other files, when two source pages merge. */
   sourcesEdits: SourcesEdit[];
-  /** Links that cannot be rewritten: in-memory edits that missed, a page with no cache, an unparseable form. */
+  /**
+   * Links that cannot be rewritten: in-memory edits that missed, a page with
+   * no cache, an unparseable form, a link to the source left in the merged text.
+   */
   internalStale: number;
   /**
    * Every link the merge cannot rewrite: `internalStale` plus links to the
-   * source in other notes' properties. Above 0, the merge is refused before
+   * source in other notes' properties, in canvases, and in notes the cache
+   * has not indexed as they are now. Above 0, the merge is refused before
    * any write, because the source would have to be kept.
    */
   blockedLinks: number;
@@ -143,6 +158,12 @@ export interface ManualMergeResult {
   error?: string;
   /** For `not-merged`: the files that hold the links that blocked it, where known. */
   blockedFiles?: string[];
+  /**
+   * For `not-merged`: `blocked` when a link cannot be rewritten (in a
+   * property, a canvas, a file not indexed yet); `changed` when the only
+   * cause is links that changed since the preview, so a new preview is enough.
+   */
+  reason?: 'blocked' | 'changed';
 }
 
 type RelationKind = 'relatedEntities' | 'relatedConcepts' | 'mentionsInSource';
@@ -265,19 +286,21 @@ export async function planManualMerge(
 
   const assembled = `${fm.block}\n\n${body}`;
   const mergedContent = input.finalize ? input.finalize(assembled) : assembled;
+  // The in-memory rewrite finds links through the cache. The merged text
+  // itself is the guarantee: a link to the source still in it (one the cache
+  // did not know, one an edit missed) would go dead with the trash.
+  const leftInMerged = countTextLinksTo(deps.metadataCache, mergedContent, targetPath, sourcePath);
 
-  const retarget: HeadingRetargetOptions = {
-    section: sectionName,
-    sourceTitle,
-    skipPaths: new Set([targetPath]),
-    mapSubpath,
-  };
+  const retarget: HeadingRetargetOptions = { section: sectionName, sourceTitle, skipPaths: new Set([targetPath]), mapSubpath };
   const rewriteSourcesLinks = input.rewriteSourcesLinks === true;
   const other = planOtherFiles(deps, sourcePath, targetPath, retarget, rewriteSourcesLinks);
   const { linkEdits, sourcesEdits, otherFiles, propertyLinks, blockedFiles } = other;
-  const internalStale = targetEdited.stale + sourceEdited.stale + other.unhandled;
-  if (targetEdited.stale > 0) blockedFiles.add(targetPath);
+  // A missed edit stays in the merged text, so it is counted once.
+  const internalStale = Math.max(targetEdited.stale + sourceEdited.stale, leftInMerged) + other.unhandled;
+  if (targetEdited.stale > 0 || leftInMerged > 0) blockedFiles.add(targetPath);
   if (sourceEdited.stale > 0) blockedFiles.add(sourcePath);
+  const outside = await linksOutsideTheCache(deps, sourcePath, targetPath);
+  for (const f of outside.files) blockedFiles.add(f);
 
   return {
     sourcePath,
@@ -292,7 +315,7 @@ export async function planManualMerge(
     linkEdits,
     sourcesEdits,
     internalStale,
-    blockedLinks: internalStale + propertyLinks.count,
+    blockedLinks: internalStale + propertyLinks.count + outside.count,
     blockedFiles: [...blockedFiles].sort(),
     retarget,
     rewriteSourcesLinks,
@@ -363,6 +386,61 @@ function entryNamesEither(deps: ManualMergeDeps, sourcePath: string, targetPath:
   };
 }
 
+/**
+ * Links to the source that the cache-based passes cannot see or rewrite:
+ *
+ * - in a canvas: a file node for the source, or a link in a text node. A
+ *   canvas is not rewritten; its links are counted and block the merge.
+ * - in a note the cache has not indexed as it is now: its text is read, and
+ *   a link to the source in it blocks the merge until Obsidian catches up.
+ *   The source and the target themselves must be indexed.
+ */
+async function linksOutsideTheCache(
+  deps: ManualMergeDeps,
+  sourcePath: string,
+  targetPath: string
+): Promise<{ count: number; files: string[] }> {
+  let count = 0;
+  const files = new Set<string>();
+  const add = (path: string, n: number): void => {
+    if (n > 0) { count += n; files.add(path); }
+  };
+  for (const file of deps.vault.getFiles?.() ?? []) {
+    if (!/\.canvas$/i.test(file.path)) continue;
+    const text = await deps.tryReadFile(file.path);
+    if (text !== null) add(file.path, canvasLinksTo(deps, text, file.path, sourcePath));
+  }
+  if (deps.isIndexed) {
+    for (const file of deps.vault.getMarkdownFiles()) {
+      if (deps.isIndexed(file)) continue;
+      if (file.path === sourcePath || file.path === targetPath) { add(file.path, 1); continue; }
+      const text = await deps.tryReadFile(file.path);
+      if (text !== null) add(file.path, countTextLinksTo(deps.metadataCache, text, file.path, sourcePath));
+    }
+  }
+  return { count, files: [...files].sort() };
+}
+
+/** File nodes for `sourcePath`, and links to it in text nodes, in one canvas's JSON. */
+function canvasLinksTo(deps: ManualMergeDeps, json: string, canvasPath: string, sourcePath: string): number {
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return 0; // Not a canvas Obsidian can open either.
+  }
+  const nodes = (data as { nodes?: unknown } | null)?.nodes;
+  if (!Array.isArray(nodes)) return 0;
+  let count = 0;
+  for (const node of nodes as Array<{ type?: unknown; file?: unknown; text?: unknown }>) {
+    if (node?.type === 'file' && node.file === sourcePath) count++;
+    else if (node?.type === 'text' && typeof node.text === 'string') {
+      count += countTextLinksTo(deps.metadataCache, node.text, canvasPath, sourcePath);
+    }
+  }
+  return count;
+}
+
 const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
 
 /**
@@ -405,8 +483,10 @@ const sourcesKey = (e: SourcesEdit): string => `${e.file.path}\u0000${e.original
 
 /**
  * Pair fresh edits with planned ones by key, as multisets. `matched` holds the
- * fresh twins; `unpaired` counts planned edits with no twin and fresh edits
- * with no planned one, and `unpairedFiles` names their files.
+ * fresh twins. `unpaired` counts the links that changed: in each file, the
+ * larger of its planned edits with no twin and its fresh edits with no
+ * planned one, so a link that was only changed counts once. `unpairedFiles`
+ * names those files.
  */
 function pairEdits<E extends { file: { path: string } }>(
   planned: readonly E[],
@@ -416,17 +496,20 @@ function pairEdits<E extends { file: { path: string } }>(
   const left = new Map<string, E[]>();
   for (const e of planned) left.set(key(e), [...(left.get(key(e)) ?? []), e]);
   const matched: E[] = [];
-  const files = new Set<string>();
-  let unpaired = 0;
+  const freshOnly = new Map<string, number>();
+  const plannedOnly = new Map<string, number>();
+  const bump = (m: Map<string, number>, path: string): void => { m.set(path, (m.get(path) ?? 0) + 1); };
   for (const e of fresh) {
     const twins = left.get(key(e));
     if (twins && twins.length > 0) { twins.pop(); matched.push(e); }
-    else { unpaired++; files.add(e.file.path); }
+    else bump(freshOnly, e.file.path);
   }
   for (const twins of left.values()) {
-    for (const e of twins) { unpaired++; files.add(e.file.path); }
+    for (const e of twins) bump(plannedOnly, e.file.path);
   }
-  return { matched, unpaired, unpairedFiles: [...files].sort() };
+  const files = [...new Set([...freshOnly.keys(), ...plannedOnly.keys()])].sort();
+  const unpaired = files.reduce((n, f) => n + Math.max(freshOnly.get(f) ?? 0, plannedOnly.get(f) ?? 0), 0);
+  return { matched, unpaired, unpairedFiles: files };
 }
 
 function groupByFile(edits: readonly SourcesEdit[]): Map<string, SourcesEdit[]> {
@@ -457,17 +540,19 @@ export async function applyManualMerge(
   // A link that appeared since, or a previewed one with no fresh twin
   // (removed or changed), blocks the merge: the preview did not show it.
   const blockedFiles = new Set(plan.blockedFiles);
+  const changedFiles = new Set<string>();
   const fresh = planHeadingRetarget(deps, plan.sourcePath, plan.targetPath, plan.retarget);
   const links = pairEdits(plan.linkEdits, fresh.edits, linkKey);
   const freshSources = plan.rewriteSourcesLinks
     ? planSourcesRetarget(deps, plan.sourcePath, plan.targetPath, plan.retarget.skipPaths)
     : { edits: [], unhandled: 0, unhandledFiles: [] };
   const sources = pairEdits(plan.sourcesEdits, freshSources.edits, sourcesKey);
-  for (const f of [...fresh.unhandledFiles, ...freshSources.unhandledFiles, ...links.unpairedFiles, ...sources.unpairedFiles]) {
-    blockedFiles.add(f);
-  }
+  for (const f of [...fresh.unhandledFiles, ...freshSources.unhandledFiles]) blockedFiles.add(f);
+  for (const f of [...links.unpairedFiles, ...sources.unpairedFiles]) changedFiles.add(f);
   const propertyLinks = countFrontmatterLinksTo(deps, plan.sourcePath);
   for (const f of propertyLinks.files) blockedFiles.add(f);
+  const outside = await linksOutsideTheCache(deps, plan.sourcePath, plan.targetPath);
+  for (const f of outside.files) blockedFiles.add(f);
 
   // A `sources:` entry has no offsets: check now, on the text, that each one
   // can be replaced, so a mismatch refuses before the target is written.
@@ -475,18 +560,21 @@ export async function applyManualMerge(
   for (const [path, edits] of groupByFile(sources.matched)) {
     const text = await deps.tryReadFile(path);
     const check = text === null ? { stale: edits.length } : applySourcesEditsToText(text, edits);
-    if (check.stale > 0) { sourcesStale += check.stale; blockedFiles.add(path); }
+    if (check.stale > 0) { sourcesStale += check.stale; changedFiles.add(path); }
   }
 
   // #825: a link that cannot be rewritten would go dead with the source, so
   // the source would be kept. Known now, before any write: refuse, rather
-  // than write the target and leave the text on both pages.
-  const blocked = plan.internalStale + propertyLinks.count + fresh.unhandled + freshSources.unhandled
-    + links.unpaired + sources.unpaired + sourcesStale;
-  if (blocked > 0) {
+  // than write the target and leave the text on both pages. A link that only
+  // changed since the preview needs a new preview, not a fix: its own reason.
+  const blocked = plan.internalStale + propertyLinks.count + outside.count + fresh.unhandled + freshSources.unhandled;
+  const changed = links.unpaired + sources.unpaired + sourcesStale;
+  if (blocked + changed > 0) {
+    const reason = blocked > 0 ? 'blocked' : 'changed';
+    const files = reason === 'blocked' ? new Set([...blockedFiles, ...changedFiles]) : changedFiles;
     return {
-      status: 'not-merged', filesChanged: 0, linksRewritten: 0, stale: blocked,
-      blockedFiles: [...blockedFiles].sort(),
+      status: 'not-merged', reason, filesChanged: 0, linksRewritten: 0, stale: blocked + changed,
+      blockedFiles: [...files].sort(),
     };
   }
 
