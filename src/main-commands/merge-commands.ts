@@ -149,7 +149,13 @@ function obsidianMergeUi(plugin: MergeCommandHost): MergeUi {
     pickTarget: pages => new Promise(resolve => {
       new WikiPageSuggestModal(plugin.app, pages, getText(lang, 'mergePickTarget'), resolve).open();
     }),
-    confirm: plan => new Promise(resolve => {
+    confirm: mergePlan => new Promise(resolve => {
+      // The log entry and the index regeneration that follow the merge change two more files.
+      const wikiFolder = plugin.settings.wikiFolder || 'wiki';
+      const plan = {
+        ...mergePlan,
+        filesToChange: [...mergePlan.filesToChange, `${wikiFolder}/log.md`, `${wikiFolder}/index.md`],
+      };
       const values = {
         source: shortName(plan.sourcePath),
         target: shortName(plan.targetPath),

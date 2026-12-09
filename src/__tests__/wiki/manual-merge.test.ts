@@ -261,6 +261,22 @@ describe('applyManualMerge', () => {
     expect(fake.read(SRC)).toBe('# Beta\n\nText.\n');
   });
 
+  it('keeps the source when a merged page has no cache entry yet', async () => {
+    // Without a cache entry the target's links to the source cannot be found.
+    // Trashing the source then would leave them dead with nothing reported.
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n\nSee [[Beta]].\n',
+      [SRC]: '# Beta\n\nText.\n',
+    });
+    const cache = fake.metadataCache.getFileCache;
+    fake.metadataCache.getFileCache = file => (file.path === TGT ? null : cache(file));
+    const p = await plan(deps);
+    expect(p.internalStale).toBe(1);
+    const result = await applyManualMerge(deps, p);
+    expect(result.status).toBe('source-kept');
+    expect(deleted).toEqual([]);
+  });
+
   it('refuses to write when the target or source changed after the preview', async () => {
     const { deps, fake, deleted } = setup({
       [TGT]: '# Alpha\n',

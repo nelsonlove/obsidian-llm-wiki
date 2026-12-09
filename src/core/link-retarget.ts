@@ -252,13 +252,20 @@ export interface InFileReference {
  * document order. Unlike the vault-wide collector this reads the one file a
  * caller names, the file that is going away included: a merge needs the links
  * inside the two pages it joins, to turn them into same-page heading links.
+ *
+ * Returns null when the file is not in the vault's file list or has no cache
+ * entry yet. That is not "no links": the caller cannot tell, so it must not
+ * act as if every link was handled.
  */
 export function referencesInFileTo(
   deps: RetargetDeps,
   filePath: string,
   destPath: string
-): InFileReference[] {
-  const cache = deps.metadataCache.getFileCache({ path: filePath });
+): InFileReference[] | null {
+  // The real cache takes a `TFile`; hand it the vault's own file object.
+  const file = deps.vault.getMarkdownFiles().find(f => f.path === filePath);
+  const cache = file ? deps.metadataCache.getFileCache(file) : null;
+  if (!cache) return null;
   const references = [...(cache?.links ?? []), ...(cache?.embeds ?? [])]
     .sort((a, b) => a.position.start.offset - b.position.start.offset);
   const out: InFileReference[] = [];

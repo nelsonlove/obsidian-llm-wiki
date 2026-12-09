@@ -163,14 +163,15 @@ export async function planManualMerge(
     if (!r.subpath && sectionName !== sourceTitle) return `[[${anchor}|${sourceTitle}]]`;
     return `[[${anchor}]]`;
   };
-  const targetEdited = applyEditsToText(
-    targetOriginal,
-    referencesInFileTo(deps, targetPath, sourcePath).map(r => r.editTo(internalLink(r)))
-  );
-  const sourceEdited = applyEditsToText(
-    sourceOriginal,
-    referencesInFileTo(deps, sourcePath, sourcePath).map(r => r.editTo(internalLink(r)))
-  );
+  // A page with no cache entry yet cannot be checked for links to the source.
+  // Count it as stale, so the source is kept and no link goes dead unseen.
+  const rewriteInternal = (text: string, inPath: string): { text: string; stale: number } => {
+    const refs = referencesInFileTo(deps, inPath, sourcePath);
+    if (refs === null) return { text, stale: 1 };
+    return applyEditsToText(text, refs.map(r => r.editTo(internalLink(r))));
+  };
+  const targetEdited = rewriteInternal(targetOriginal, targetPath);
+  const sourceEdited = rewriteInternal(sourceOriginal, sourcePath);
 
   // Body.
   const target = splitFrontmatter(targetEdited.text);

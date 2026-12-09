@@ -128,7 +128,7 @@ describe('referencesInFileTo + applyEditsToText', () => {
       'Gamma.md': '',
     });
     const refs = referencesInFileTo(fake, TO, FROM);
-    expect(refs.map(r => [r.ref.original, r.linkpath, r.subpath])).toEqual([
+    expect(refs?.map(r => [r.ref.original, r.linkpath, r.subpath])).toEqual([
       ['[[Beta]]', 'Beta', ''],
       ['[[Beta#History|h]]', 'Beta', '#History'],
     ]);
