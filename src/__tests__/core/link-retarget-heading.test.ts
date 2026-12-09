@@ -4,6 +4,7 @@ import {
   applyRetargetEdits,
   referencesInFileTo,
   applyEditsToText,
+  countFrontmatterLinksTo,
 } from '../../core/link-retarget';
 import { createFakeLinkVault } from '../__support__/link-vault';
 
@@ -173,5 +174,59 @@ describe('referencesInFileTo + applyEditsToText', () => {
       { start: 10, end: 15, original: '[[Q]]', replacement: '[[W]]' },
     ]);
     expect(out).toEqual({ text: 'a [[Z]] b [[Y]]', applied: 1, stale: 1 });
+  });
+});
+
+describe('planHeadingRetarget — review round 2', () => {
+  it('escapes the added alias pipe in a table inside a callout (finding 4)', async () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n',
+      [TO]: '# Alpha\n',
+      'Notes/Gamma.md': '> [!note]\n> | a |\n> |---|\n> | [[Beta]] |\n\nPlain [[Beta]] here.\n',
+    });
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO, opts()));
+    expect(fake.read('Notes/Gamma.md')).toBe(
+      '> [!note]\n> | a |\n> |---|\n> | [[Alpha#Beta\\|Beta]] |\n\nPlain [[Alpha#Beta|Beta]] here.\n'
+    );
+  });
+
+  it('keeps a markdown link title (finding 8)', async () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n',
+      [TO]: '# Alpha\n',
+      'Notes/Gamma.md': 'See [the beta](Beta.md "A title").\n',
+    });
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO, opts()));
+    expect(fake.read('Notes/Gamma.md')).toBe('See [the beta](Alpha.md#Beta "A title").\n');
+  });
+
+  it('reports the progress made when a file write throws partway (finding 6)', async () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n',
+      [TO]: '# Alpha\n',
+      'Notes/Gamma.md': 'See [[Beta]] and [[Beta|b]].\n',
+      'Notes/Delta.md': 'See [[Beta]].\n',
+    });
+    const edits = plannedEdits(fake, FROM, TO, opts());
+    const process = fake.vault.process;
+    fake.vault.process = async (file, fn) => {
+      if (file.path === 'Notes/Delta.md') throw new Error('disk full');
+      return process(file, fn);
+    };
+    const result = await applyRetargetEdits(fake, edits);
+    expect(result).toMatchObject({ filesChanged: 1, linksRewritten: 2, stale: 0, notReached: 1 });
+    expect(result.error).toContain('disk full');
+  });
+});
+
+describe('countFrontmatterLinksTo (finding 3)', () => {
+  it('counts property links that resolve to the page, not sources: entries, in every file but the page itself', () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '---\nup: "[[Beta]]"\n---\n# Beta\n',
+      [TO]: '---\nrelated:\n  - "[[Beta]]"\n---\n# Alpha\n',
+      'Notes/Gamma.md': '---\nup: "[[Beta]]"\nsources:\n  - "[[Beta]]"\n---\nBody [[Beta]].\n',
+      'Notes/Delta.md': '---\nup: "[[Other]]"\n---\n',
+    });
+    expect(countFrontmatterLinksTo(fake, FROM)).toEqual({ count: 2, files: ['Notes/Gamma.md', TO] });
   });
 });

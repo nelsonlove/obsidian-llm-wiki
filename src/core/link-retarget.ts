@@ -59,6 +59,8 @@ export interface RetargetMetadataCache {
     embeds?: RetargetReference[];
     /** Block sections; only `type === 'table'` is read, to escape an alias pipe. */
     sections?: Array<{ type: string; position: { start: { offset: number }; end: { offset: number } } }>;
+    /** Links in frontmatter properties. They carry no offsets, so they are counted, never rewritten. */
+    frontmatterLinks?: Array<{ key: string; link: string; original: string }>;
   } | null;
   getFirstLinkpathDest(linkpath: string, sourcePath: string): RetargetFile | null;
 }
@@ -85,6 +87,10 @@ export interface RetargetResult {
    * those links are about to go dead — the caller should surface it.
    */
   stale: number;
+  /** Set when a file write threw: the pass stopped there, and the counts above are what it did first. */
+  error?: string;
+  /** Planned edits the pass never reached because a write threw. */
+  notReached?: number;
 }
 
 /**
@@ -161,7 +167,9 @@ export async function retargetLinksToPage(
     edits.push({ file: found.file, edit: editFor(found.ref, replacement) });
   }
 
-  const { filesChanged, linksWritten, stale } = await applyFileEdits(deps, edits);
+  const { filesChanged, linksWritten, stale, failure } = await applyFileEdits(deps, edits);
+  // The lint merge path keeps its old contract: a failed write throws.
+  if (failure) throw failure.error;
   return { filesChanged, linksRewritten: linksWritten, stale };
 }
 
@@ -208,32 +216,79 @@ export function planHeadingRetarget(
   toPath: string,
   opts: HeadingRetargetOptions
 ): HeadingRetargetPlan {
-  if (fromPath === toPath) return { edits: [], unhandled: 0 };
+  if (fromPath === toPath) return { edits: [], unhandled: 0, unhandledFiles: [] };
   const mapSubpath = opts.mapSubpath ?? ((s: string) => s);
   const edits: FileEdit[] = [];
   let unhandled = 0;
+  const unhandledFiles = new Set<string>();
   for (const found of collectResolvingReferences(deps, new Set([fromPath]), opts.skipPaths)) {
     const newLinkpath = chooseLinkpath(deps.metadataCache, found.file.path, found.linkpath, toPath);
-    const replacement = rebuildReference(found.ref, {
+    const spec: RebuildSpec = {
       linkpath: newLinkpath,
       anchor: found.subpath ? mapSubpath(found.subpath) : `#${opts.section}`,
       fallbackDisplay: found.subpath ? undefined : opts.sourceTitle,
       inTable: found.inTable,
-    });
+    };
+    const replacement = rebuildReference(found.ref, spec);
     if (replacement === null) {
       unhandled++;
+      unhandledFiles.add(found.file.path);
       continue;
     }
     if (replacement === found.ref.original) continue;
-    edits.push({ file: found.file, edit: editFor(found.ref, replacement) });
+    edits.push({ file: found.file, edit: editFor(found.ref, replacement, tableVariant(found.ref, spec, replacement)) });
   }
-  return { edits, unhandled };
+  return { edits, unhandled, unhandledFiles: [...unhandledFiles].sort() };
+}
+
+/**
+ * The replacement to use if the reference turns out to sit in a table row the
+ * cache does not report as a table (one inside a callout or a blockquote).
+ * `applyEditsToText` decides from the reference's own line.
+ */
+export function tableVariant(ref: RetargetReference, spec: RebuildSpec, replacement: string): string | undefined {
+  if (spec.inTable) return undefined;
+  const inTable = rebuildReference(ref, { ...spec, inTable: true });
+  return inTable !== null && inTable !== replacement ? inTable : undefined;
+}
+
+/**
+ * Count the links in frontmatter properties, in every file but `destPath`
+ * itself, that resolve to `destPath`. `sources:` entries are left out: #835
+ * keeps them as provenance records, and the dead-link scan reports them.
+ *
+ * The cache gives these links no offsets, and rewriting through the YAML
+ * would re-serialise the whole block, so a caller that must not leave a link
+ * dead counts them and keeps the page.
+ */
+export function countFrontmatterLinksTo(
+  deps: RetargetDeps,
+  destPath: string
+): { count: number; files: string[] } {
+  let count = 0;
+  const files = new Set<string>();
+  for (const file of deps.vault.getMarkdownFiles()) {
+    if (file.path === destPath) continue;
+    const links = deps.metadataCache.getFileCache(file)?.frontmatterLinks ?? [];
+    for (const link of links) {
+      if (link.key === 'sources' || link.key.startsWith('sources.')) continue;
+      const hashIndex = link.link.indexOf('#');
+      const linkpath = hashIndex >= 0 ? link.link.slice(0, hashIndex) : link.link;
+      if (!linkpath) continue;
+      if (deps.metadataCache.getFirstLinkpathDest(linkpath, file.path)?.path !== destPath) continue;
+      count++;
+      files.add(file.path);
+    }
+  }
+  return { count, files: [...files].sort() };
 }
 
 export interface HeadingRetargetPlan {
   edits: FileEdit[];
   /** References that resolve to the source but whose written form could not be parsed. */
   unhandled: number;
+  /** The files that hold them. */
+  unhandledFiles: string[];
 }
 
 export interface RebuildSpec {
@@ -251,6 +306,8 @@ export interface RebuildSpec {
 
 const MD_LINK_RE = /^(!?)\[([^\]]*)\]\(([\s\S]*)\)$/;
 const WIKI_LINK_RE = /^(!?)\[\[([\s\S]*)\]\]$/;
+/** A markdown link's destination: the URL (bare or `<…>`) and an optional quoted or parenthesised title. */
+const MD_DEST_RE = /^(<[^>]*>|[^\s<>]+)(\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?$/;
 
 /** Encode a markdown link URL part as Obsidian writes it: spaces and parentheses escaped. */
 function encodeMarkdownUrl(raw: string): string {
@@ -283,11 +340,14 @@ export function rebuildReference(ref: RetargetReference, spec: RebuildSpec): str
 
   const md = MD_LINK_RE.exec(ref.original);
   if (md) {
-    const angled = md[3].startsWith('<') && md[3].endsWith('>');
+    // The part in parentheses is a URL and an optional title: `Beta.md "A title"`.
+    const parts = MD_DEST_RE.exec(md[3]);
+    if (!parts) return null;
+    const angled = parts[1].startsWith('<');
     const keepExt = /\.md$/i.test(oldLinkpath) && spec.linkpath !== '' && !/\.md$/i.test(spec.linkpath);
     const dest = `${spec.linkpath}${keepExt ? '.md' : ''}${spec.anchor}`;
     const url = angled ? `<${dest}>` : encodeMarkdownUrl(dest);
-    return `${md[1] === '!' && !spec.dropEmbed ? '!' : ''}[${md[2]}](${url})`;
+    return `${md[1] === '!' && !spec.dropEmbed ? '!' : ''}[${md[2]}](${url}${parts[2] ?? ''})`;
   }
   return null;
 }
@@ -297,8 +357,10 @@ export async function applyRetargetEdits(
   deps: RetargetDeps,
   edits: readonly FileEdit[]
 ): Promise<RetargetResult> {
-  const { filesChanged, linksWritten, stale } = await applyFileEdits(deps, edits);
-  return { filesChanged, linksRewritten: linksWritten, stale };
+  const { filesChanged, linksWritten, stale, failure } = await applyFileEdits(deps, edits);
+  if (!failure) return { filesChanged, linksRewritten: linksWritten, stale };
+  const error = failure.error instanceof Error ? failure.error.message : String(failure.error);
+  return { filesChanged, linksRewritten: linksWritten, stale, error, notReached: failure.notReached };
 }
 
 type CachedFile = NonNullable<ReturnType<RetargetMetadataCache['getFileCache']>>;
@@ -319,8 +381,8 @@ export interface InFileReference {
   subpath: string;
   /** The reference sits in a table row. */
   inTable: boolean;
-  /** The edit that puts `replacement` where the reference stands. */
-  editTo(replacement: string): ReferenceEdit;
+  /** The edit that puts `replacement` where the reference stands; `tableReplacement` if its line is a table row. */
+  editTo(replacement: string, tableReplacement?: string): ReferenceEdit;
 }
 
 /**
@@ -359,7 +421,10 @@ export function referencesInFileTo(
       const dest = deps.metadataCache.getFirstLinkpathDest(linkpath, filePath);
       if (dest?.path !== destPath) continue;
     }
-    out.push({ ref, linkpath, subpath, inTable: inTable(ref), editTo: replacement => editFor(ref, replacement) });
+    out.push({
+      ref, linkpath, subpath, inTable: inTable(ref),
+      editTo: (replacement, tableReplacement) => editFor(ref, replacement, tableReplacement),
+    });
   }
   return out;
 }
@@ -368,6 +433,11 @@ export function referencesInFileTo(
  * Apply edits to a string, descending so earlier offsets stay valid. An edit
  * whose position no longer holds what the cache promised is counted as stale,
  * never guessed at.
+ *
+ * An edit with a `tableReplacement` uses it when the reference's own line is
+ * a table row: after any `>` callout or quote markers it starts with `|`. The
+ * cache reports a table inside a callout as a callout, not a table, so the
+ * line is the only sure test there.
  */
 export function applyEditsToText(
   text: string,
@@ -381,10 +451,18 @@ export function applyEditsToText(
       stale++;
       continue;
     }
-    next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+    const replacement = edit.tableReplacement !== undefined && isTableRowAt(next, edit.start)
+      ? edit.tableReplacement
+      : edit.replacement;
+    next = next.slice(0, edit.start) + replacement + next.slice(edit.end);
     applied++;
   }
   return { text: next, applied, stale };
+}
+
+function isTableRowAt(text: string, offset: number): boolean {
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+  return /^(?:[ \t]*>)*[ \t]*\|/.test(text.slice(lineStart, offset));
 }
 
 /** A reference somewhere in the vault that resolves to one of the pages asked about. */
@@ -469,12 +547,13 @@ function collectResolvingReferences(
 }
 
 /** The edit that puts `replacement` where `ref` stands. */
-function editFor(ref: RetargetReference, replacement: string): ReferenceEdit {
+function editFor(ref: RetargetReference, replacement: string, tableReplacement?: string): ReferenceEdit {
   return {
     start: ref.position.start.offset,
     end: ref.position.end.offset,
     original: ref.original,
     replacement,
+    ...(tableReplacement !== undefined ? { tableReplacement } : {}),
   };
 }
 
@@ -491,7 +570,13 @@ export interface FileEdit {
 async function applyFileEdits(
   deps: RetargetDeps,
   edits: readonly FileEdit[]
-): Promise<{ filesChanged: number; linksWritten: number; stale: number }> {
+): Promise<{
+  filesChanged: number;
+  linksWritten: number;
+  stale: number;
+  /** The first write that threw; the pass stopped there. `notReached` counts the edits left. */
+  failure: { error: unknown; notReached: number } | null;
+}> {
   const byFile = new Map<string, { file: RetargetFile; edits: ReferenceEdit[] }>();
   for (const { file, edit } of edits) {
     const entry = byFile.get(file.path);
@@ -502,15 +587,22 @@ async function applyFileEdits(
   let filesChanged = 0;
   let linksWritten = 0;
   let stale = 0;
+  let done = 0;
   for (const entry of byFile.values()) {
-    const applied = await applyEdits(deps, entry.file, entry.edits);
+    let applied: { applied: number; stale: number };
+    try {
+      applied = await applyEdits(deps, entry.file, entry.edits);
+    } catch (error) {
+      return { filesChanged, linksWritten, stale, failure: { error, notReached: edits.length - done } };
+    }
+    done += entry.edits.length;
     stale += applied.stale;
     if (applied.applied > 0) {
       filesChanged++;
       linksWritten += applied.applied;
     }
   }
-  return { filesChanged, linksWritten, stale };
+  return { filesChanged, linksWritten, stale, failure: null };
 }
 
 /** One in-place replacement of a reference, at the offsets the cache reported. */
@@ -519,6 +611,8 @@ export interface ReferenceEdit {
   end: number;
   original: string;
   replacement: string;
+  /** Used instead of `replacement` when the reference's line is a table row (see `applyEditsToText`). */
+  tableReplacement?: string;
 }
 
 /**

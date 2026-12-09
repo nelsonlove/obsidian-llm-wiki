@@ -29,13 +29,24 @@ export interface FakeSection {
   position: { start: { offset: number }; end: { offset: number } };
 }
 
+export interface FakeFrontmatterLink {
+  key: string;
+  link: string;
+  original: string;
+}
+
 export interface FakeLinkVault {
   vault: {
     getMarkdownFiles(): Array<{ path: string }>;
     process(file: { path: string }, fn: (data: string) => string): Promise<string>;
   };
   metadataCache: {
-    getFileCache(file: { path: string }): { links?: FakeReference[]; embeds?: FakeReference[]; sections?: FakeSection[] } | null;
+    getFileCache(file: { path: string }): {
+      links?: FakeReference[];
+      embeds?: FakeReference[];
+      sections?: FakeSection[];
+      frontmatterLinks?: FakeFrontmatterLink[];
+    } | null;
     getFirstLinkpathDest(linkpath: string, sourcePath: string): { path: string } | null;
   };
   read(path: string): string;
@@ -71,10 +82,41 @@ function fencedLineRanges(content: string): Array<[number, number]> {
   return ranges;
 }
 
+/** The length of a leading `---` frontmatter block, or 0. */
+function frontmatterEnd(content: string): number {
+  const m = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(content);
+  return m ? m[0].length : 0;
+}
+
+/**
+ * Links in frontmatter properties, as the cache's `frontmatterLinks` reports
+ * them: no offsets, a `key` (`up`, or `related.1` for a list entry), the link
+ * and its original text.
+ */
+function scanFrontmatterLinks(content: string): FakeFrontmatterLink[] {
+  const end = frontmatterEnd(content);
+  if (end === 0) return [];
+  const out: FakeFrontmatterLink[] = [];
+  let key = '';
+  let index = 0;
+  for (const line of content.slice(0, end).split('\n').slice(1, -1)) {
+    const top = /^([A-Za-z_][A-Za-z0-9_-]*)\s*:/.exec(line);
+    if (top) { key = top[1]; index = 0; }
+    const isItem = !top && /^\s+-\s/.test(line);
+    for (const m of line.matchAll(/\[\[([^\][|#]+)(#[^\][|]*)?(?:\|[^\][]*)?\]\]/g)) {
+      out.push({ key: isItem ? `${key}.${index}` : key, link: m[1] + (m[2] ?? ''), original: m[0] });
+    }
+    if (isItem) index++;
+  }
+  return out;
+}
+
 function scanReferences(content: string): { links: FakeReference[]; embeds: FakeReference[] } {
   const fenced = fencedLineRanges(content);
+  // Frontmatter links are not body links: the cache reports them apart.
+  const fmEnd = frontmatterEnd(content);
   const inFence = (offset: number): boolean =>
-    fenced.some(([start, end]) => offset >= start && offset < end);
+    offset < fmEnd || fenced.some(([start, end]) => offset >= start && offset < end);
 
   const links: FakeReference[] = [];
   const embeds: FakeReference[] = [];
@@ -98,8 +140,8 @@ function scanReferences(content: string): { links: FakeReference[]; embeds: Fake
   }
 
   // Markdown links to a vault file, as the cache reports them: `link` is the
-  // URL decoded, `original` the whole `[text](url)`. External URLs are not links.
-  const mdPattern = /(!?)\[([^\]]*)\]\(([^)\s]+|<[^>]+>)\)/g;
+  // URL decoded, `original` the whole `[text](url "title")`. External URLs are not links.
+  const mdPattern = /(!?)\[([^\]]*)\]\(([^)\s]+|<[^>]+>)(?:\s+"[^"]*")?\)/g;
   while ((match = mdPattern.exec(content)) !== null) {
     if (inFence(match.index)) continue;
     const url = match[3].replace(/^<|>$/g, '');
@@ -177,7 +219,7 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
       getFileCache: file => {
         const content = files.get(file.path);
         if (content === undefined) return null;
-        return { ...scanReferences(content), sections: scanTables(content) };
+        return { ...scanReferences(content), sections: scanTables(content), frontmatterLinks: scanFrontmatterLinks(content) };
       },
       getFirstLinkpathDest: resolve,
     },
