@@ -524,6 +524,16 @@ export class WikiEngine {
     await this.writeFileWithIntent(path, content, { ...FULL_WRITE_INTENT, cancel: 'none' });
   }
 
+  /** The wiki folder the write gate uses, for callers that must agree with it. */
+  getWikiFolder(): string {
+    return this.settings.wikiFolder;
+  }
+
+  /** The write gate's own test for a wiki content page (entities, concepts, sources). */
+  isWikiContentPage(path: string): boolean {
+    return this.isInWikiContentFolder(path, this.settings.wikiFolder);
+  }
+
   /** Tell the file watcher about a write made outside the write gate (a merge's link rewrites). */
   notifyExternalWrite(path: string): void {
     this.onFileWrite?.(path);
@@ -537,6 +547,12 @@ export class WikiEngine {
 
   private checkCancelled(kind: WriteIntent['cancel']): void {
     if (kind === 'none') return;
+    // Fork: while a manual merge holds its lock, an ingest only waits for it
+    // (`ingestSource`), so a write that reads the ingest controller now is the
+    // merge's own (its log line, the index). Its cancel is not meant for the
+    // merge, which has trashed the source by then: those writes run as
+    // `cancel: 'none'`, like `writeMergedPage`.
+    if (kind === 'ingest' && this.isMerging()) return;
     const controller = kind === 'lint' ? this.lintAbortController : this.abortController;
     if (controller?.signal.aborted) {
       throw new DOMException('Ingestion cancelled by user', 'AbortError');

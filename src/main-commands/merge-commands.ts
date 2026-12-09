@@ -26,6 +26,10 @@ export interface MergeEngine {
   isIngesting(): boolean;
   isLintRunning(): boolean;
   isMerging(): boolean;
+  /** The wiki folder the write gate uses. */
+  getWikiFolder(): string;
+  /** The write gate's own test for a wiki content page. */
+  isWikiContentPage(path: string): boolean;
   /** Run the merge's writes holding the engine's merge lock, which ingest and lint wait for. */
   runMerge<T>(job: () => Promise<T>): Promise<T>;
   /** Register a write made outside the write gate, so the file watcher skips it. */
@@ -101,9 +105,6 @@ function cacheIsCurrent(metadataCache: unknown, file: { path: string }): boolean
   return records[file.path]?.mtime === mtime;
 }
 
-/** The same test the engine's write gate uses for "a wiki content page". */
-const isWikiContentPath = (path: string, wikiFolder: string): boolean =>
-  ['entities', 'concepts', 'sources'].some(dir => path.startsWith(`${wikiFolder}/${dir}/`));
 
 /**
  * Merge the page at `sourcePath` into a page the user picks. Resolves when the
@@ -126,7 +127,9 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
   // A source page records where knowledge came from, and other pages name it
   // in `sources:`; an entity or concept page is knowledge. One kind does not
   // fold into the other, so the picker offers only the same kind.
-  const wikiFolder = host.settings.wikiFolder || 'wiki';
+  // The engine's own value, so the kind test and the preview's guard agree
+  // with the write gate that writes the target.
+  const wikiFolder = engine.getWikiFolder();
   const isSourcePage = (path: string): boolean => path.startsWith(`${wikiFolder}/sources/`);
   const candidates = pages.filter(p => p.path !== sourcePath && isSourcePage(p.path) === isSourcePage(sourcePath));
   if (candidates.length === 0) {
@@ -168,7 +171,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
       finalize: content => applyPageGuard(content, {
         wikiFolder,
         preserveCase: host.settings.slugCase === 'preserve',
-        isWikiContentPage: isWikiContentPath(target.path, wikiFolder),
+        isWikiContentPage: engine.isWikiContentPage(target.path),
       }).content,
     });
     // A blocked plan is still previewed, with Confirm disabled and the reason.
@@ -242,7 +245,7 @@ function obsidianMergeUi(plugin: MergeCommandHost): MergeUi {
     }),
     confirm: mergePlan => new Promise(resolve => {
       // The log entry and the index regeneration that follow the merge change two more files.
-      const wikiFolder = plugin.settings.wikiFolder || 'wiki';
+      const wikiFolder = plugin.wikiEngine.getWikiFolder();
       const plan = {
         ...mergePlan,
         filesToChange: [...mergePlan.filesToChange, `${wikiFolder}/log.md`, `${wikiFolder}/index.md`],

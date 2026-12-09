@@ -27,6 +27,8 @@ function setup(opts: { busy?: boolean; files?: Record<string, string>; pages?: s
     isIngesting: () => !!opts.busy,
     isLintRunning: () => false,
     isMerging: () => lock.isHeld(),
+    getWikiFolder: () => 'wiki',
+    isWikiContentPage: (p: string) => ['entities', 'concepts', 'sources'].some(d => p.startsWith(`wiki/${d}/`)),
     runMerge: fn => lock.run(fn),
     notifyExternalWrite: vi.fn(),
     getExistingWikiPages: async () => (opts.pages ?? [SRC, TGT]).filter(exists).map(page),
@@ -168,6 +170,16 @@ describe('mergePageInto', () => {
     const v = ui(false, S2);
     await mergePageInto(host, S, v);
     expect(v.pickTarget).toHaveBeenCalledWith([expect.objectContaining({ path: S2 })]);
+  });
+
+  it('takes the wiki folder from the engine, not from a fallback on the settings (round 5, finding 6)', async () => {
+    const S = 'wiki/sources/Delta.md';
+    const { host, ui } = setup({ files: { [S]: '# Delta\n' }, pages: [SRC, TGT, S] });
+    // A settings object that disagrees with the engine: the engine's value wins.
+    host.settings = { ...host.settings, wikiFolder: 'other' } as LLMWikiSettings;
+    const u = ui(false);
+    await mergePageInto(host, SRC, u);
+    expect(u.pickTarget).toHaveBeenCalledWith([expect.objectContaining({ path: TGT })]);
   });
 
   it('logs and regenerates the index while it still holds the merge lock (round 4, finding 1)', async () => {

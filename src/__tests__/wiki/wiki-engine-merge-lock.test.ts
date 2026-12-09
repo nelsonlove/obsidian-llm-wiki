@@ -56,6 +56,27 @@ describe('WikiEngine merge lock', () => {
     await ingest;
   });
 
+  it('the merge\'s log and index writes do not stop on a waiting ingest\'s cancel (round 5, finding 2)', async () => {
+    const h = createWikiEngineHarness();
+    let release: () => void = () => {};
+    const merge = h.engine.runMerge(() => new Promise<void>(resolve => { release = resolve; }));
+    const ingest = h.engine.ingestSource(mdFile('sources/note.md')).catch(() => undefined);
+    h.engine.cancelIngestion();
+    await expect(h.engine.logLintFix('Manual merge', '- Beta → Alpha: merged')).resolves.toBeUndefined();
+    await expect(h.engine.generateIndexFromEngine()).resolves.toBeUndefined();
+    release();
+    await merge;
+    await ingest;
+  });
+
+  it('a write outside a merge still stops on the ingest\'s cancel', async () => {
+    const h = createWikiEngineHarness();
+    const ingest = h.engine.ingestSource(mdFile('sources/note.md')).catch(() => undefined);
+    h.engine.cancelIngestion();
+    await expect(h.engine.logLintFix('Lint', '- x')).rejects.toThrow(/cancelled/);
+    await ingest;
+  });
+
   it('tells the file watcher about a write the merge makes outside the write gate (round 3, finding 4)', () => {
     const h = createWikiEngineHarness();
     const seen: string[] = [];
