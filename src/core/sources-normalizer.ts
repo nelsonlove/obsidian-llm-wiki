@@ -240,13 +240,17 @@ export function fixPollutedSources(
 export async function normalizeSourcesInFolder(
   app: { vault: VaultLike },
   wikiFolder: string,
-  preserveCase: boolean
+  preserveCase: boolean,
+  /** The other wiki content folders (`getWikiContentFolders` minus home).
+   *  Their `sources:` links still point at the home folder's sources/. */
+  extraFolders: readonly string[] = [],
 ): Promise<{ filesCleaned: number; entriesCleaned: number }> {
   let filesCleaned = 0;
   let entriesCleaned = 0;
   try {
+    const scopes = [wikiFolder, ...extraFolders];
     const wikiFiles = app.vault.getMarkdownFiles()
-      .filter(f => isInFolderScope(f.path, wikiFolder, false));
+      .filter(f => scopes.some(s => isInFolderScope(f.path, s, false)));
     let polluted = 0;
     for (const file of wikiFiles) {
       const content = await app.vault.read(file);

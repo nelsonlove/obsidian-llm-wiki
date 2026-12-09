@@ -15,7 +15,7 @@ import { isLocalNoKeyProvider } from '../core/local-no-key-provider';
 import { resolveProviderApiKey } from '../llm-sdk/provider-api-key-resolver';
 import type { LLMClient } from '../types';
 import { isIngestableSource } from '../core/folder-scope';
-import { getWikiRootPaths } from '../core/wiki-roots';
+import { getWikiRootPaths, getWikiContentFolders } from '../core/wiki-roots';
 import { makeUserIgnorePredicate } from '../core/user-ignore';
 import { localDateStamp } from '../core/format';
 import { persistedSettings } from '../types/settings';
@@ -521,12 +521,14 @@ export class AutoMaintainManager {
       (missingFolders.length > 0 ? `, missing: ${missingFolders.join(', ')}` : ''));
 
     // ---- Phase 2: Sources field normalize (Issue #81) ----
-    // Scans only files in wikiFolder, only writes files that need fixing.
-    // Module-function shape matches Phase 3 (findIncompletePages /
+    // Scans only files in the wiki content folders (home, and the entities/
+    // and concepts/ of every other wiki folder), only writes files that need
+    // fixing. Module-function shape matches Phase 3 (findIncompletePages /
     // cleanIncompletePages in src/core/incomplete-page-cleaner.ts).
     const sourcesPreserveCase = this.settings.slugCase === 'preserve';
+    const otherContentFolders = getWikiContentFolders(this.app, this.settings).slice(1);
     const { filesCleaned: sourcesFilesCleaned, entriesCleaned: sourcesEntriesCleaned } =
-      await normalizeSourcesInFolder(this.app, wikiFolder, sourcesPreserveCase);
+      await normalizeSourcesInFolder(this.app, wikiFolder, sourcesPreserveCase, otherContentFolders);
 
     // ---- Phase 3: Incomplete-page cleanup (Issue #170) ----
     // Scan wiki/{entities,concepts,sources} for pages whose `generation_complete`
@@ -536,7 +538,7 @@ export class AutoMaintainManager {
     let incompleteFilesScanned: number;
     let incompleteFilesArchived = 0;
     try {
-      const incomplete = await findIncompletePages(this.app, wikiFolder);
+      const incomplete = await findIncompletePages(this.app, wikiFolder, otherContentFolders);
       incompleteFilesScanned = incomplete.length;
       if (incomplete.length > 0) {
         incompleteFilesArchived = await cleanIncompletePages(this.app, incomplete);
