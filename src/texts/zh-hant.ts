@@ -589,6 +589,7 @@ export const ZH_HANT_TEXTS = {
     mergeNoTargets: '沒有其他可合併到的 Wiki 頁面。',
     mergeNotWikiPage: '此頁面不是 Wiki 頁面，無法合併。',
     mergePartialFailure: '已合併到 {target}，但後續步驟失敗（{error}），因此保留了 {source}。',
+    mergeBlocked: '未合併：指向 {source} 的 {count} 個連結無法安全改寫（{files}）。請手動修改屬性中的連結，或等待 Obsidian 完成索引，然後再次合併。未做任何變更。',
     noActiveFile: '當前沒有開啟的檔案',
     mdOnlyFile: '僅支援攝入 Markdown 檔案',
     ingestSingleFileStart: '正在攝入：{filename}',

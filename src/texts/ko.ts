@@ -661,6 +661,7 @@ export const KO_TEXTS = {
     mergeNoTargets: '병합할 다른 위키 페이지가 없습니다.',
     mergeNotWikiPage: '이 페이지는 위키 페이지가 아니므로 병합할 수 없습니다.',
     mergePartialFailure: '{target}에 병합했지만 이후 단계가 실패해({error}) {source}은(는) 남겨 두었습니다.',
+    mergeBlocked: '병합하지 않음: {source}(으)로 가는 링크 {count}개를 안전하게 다시 쓸 수 없습니다({files}). 속성의 링크를 직접 바꾸거나 Obsidian의 색인이 끝날 때까지 기다린 뒤 다시 병합하세요. 아무것도 바뀌지 않았습니다.',
     noActiveFile: '열려 있는 파일이 없습니다',
     mdOnlyFile: 'Markdown 파일만 수집할 수 있습니다',
     ingestSingleFileStart: '수집 중: {filename}',

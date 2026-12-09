@@ -590,6 +590,7 @@ export const ZH_TEXTS = {
     mergeNoTargets: '没有其他可合并到的 Wiki 页面。',
     mergeNotWikiPage: '此页面不是 Wiki 页面，无法合并。',
     mergePartialFailure: '已合并到 {target}，但后续步骤失败（{error}），因此保留了 {source}。',
+    mergeBlocked: '未合并：指向 {source} 的 {count} 个链接无法安全改写（{files}）。请手动修改属性中的链接，或等待 Obsidian 完成索引，然后再次合并。未做任何更改。',
     noActiveFile: '当前没有打开的文件',
     mdOnlyFile: '仅支持摄入 Markdown 文件',
     ingestSingleFileStart: '正在摄入：{filename}',

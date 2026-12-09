@@ -613,6 +613,7 @@ export const NL_TEXTS = {
     mergeNoTargets: 'Er is geen andere wikipagina om in samen te voegen.',
     mergeNotWikiPage: 'Deze pagina is geen wikipagina en kan dus niet worden samengevoegd.',
     mergePartialFailure: 'Samengevoegd in {target}, maar een latere stap mislukte ({error}), dus {source} is bewaard.',
+    mergeBlocked: 'Niet samengevoegd: {count} link(s) naar {source} kunnen niet veilig worden herschreven ({files}). Wijzig links in eigenschappen met de hand, of wacht tot Obsidian klaar is met indexeren, en voeg dan opnieuw samen. Er is niets gewijzigd.',
     noActiveFile: 'Er is geen bestand open',
     mdOnlyFile: 'Alleen Markdown-bestanden kunnen worden ingelezen',
 

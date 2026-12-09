@@ -5,6 +5,7 @@ import {
   type ManualMergeDeps,
   type ManualMergeLabels,
 } from '../../wiki/manual-merge';
+import { applyPageGuard } from '../../wiki/page-write-guard';
 import { createFakeLinkVault, type FakeLinkVault } from '../__support__/link-vault';
 
 const SRC = 'wiki/entities/Beta.md';
@@ -167,6 +168,43 @@ describe('planManualMerge — frontmatter', () => {
     expect(p.mergedContent.startsWith('---\n')).toBe(true);
     expect(p.mergedContent).toMatch(/tags:\n {2}- "place"/);
     expect(p.mergedContent).toMatch(/aliases:\n {2}- "Beta"/);
+  });
+
+  it('reports a nested map or a block scalar that differs (round 2, finding 2)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\nmeta:\n  a: 1\ndesc: |\n  one\nsame: |\n  x\n---\n\n# Alpha\n',
+      [SRC]: '---\nmeta:\n  a: 2\ndesc: |\n  two\nsame: |\n  x\n---\n\n# Beta\n',
+    });
+    const p = await plan(deps);
+    expect(p.droppedFrontmatter.map(d => d.key)).toEqual(['meta', 'desc']);
+    expect(p.droppedFrontmatter[0].sourceValue).toContain('a: 2');
+    expect(p.mergedContent).toContain('meta:\n  a: 1');
+    expect(p.mergedContent).toContain('desc: |\n  one');
+  });
+
+  it('reads canonical keys from top-level lines only, so a nested key cannot overwrite them (round 2, finding 2)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ntype: entity\ncreated: 2026-03-01\nmeta:\n  type: other\n  created: 2020-01-01\n---\n\n# Alpha\n',
+      [SRC]: '---\ncreated: 2026-02-01\nextra:\n  tags: nested\n---\n\n# Beta\n',
+    });
+    const p = await plan(deps);
+    const fm = p.mergedContent.slice(0, p.mergedContent.indexOf('\n---', 3) + 4);
+    expect(fm).toMatch(/^type: entity$/m);
+    expect(fm).toMatch(/^created: 2026-02-01$/m);
+    expect(fm).toContain('meta:\n  type: other\n  created: 2020-01-01');
+    expect(fm).toContain('extra:\n  tags: nested');
+    expect(fm).not.toMatch(/^ {2}- "?nested"?$/m);
+    expect(p.droppedFrontmatter).toEqual([]);
+  });
+
+  it('dedupes aliases case-insensitively (round 2, finding 9)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\naliases:\n  - beta\n  - B1\n---\n\n# Alpha\n',
+      [SRC]: '---\naliases:\n  - b1\n---\n\n# Beta\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toMatch(/aliases:\n {2}- "beta"\n {2}- "B1"\n/);
+    expect(p.mergedContent).not.toMatch(/- "Beta"|- "b1"/);
   });
 });
 
@@ -337,19 +375,107 @@ describe('applyManualMerge', () => {
     expect(fake.read(SRC)).toBe('# Beta\n\nText.\n');
   });
 
-  it('keeps the source when a merged page has no cache entry yet', async () => {
+  it('refuses before any write when a merged page has no cache entry yet (round 2, finding 1)', async () => {
     // Without a cache entry the target's links to the source cannot be found.
-    // Trashing the source then would leave them dead with nothing reported.
+    // The plan already knows the source would be kept, so nothing is written:
+    // writing the target and keeping the source would hold the text twice.
     const { deps, fake, deleted } = setup({
       [TGT]: '# Alpha\n\nSee [[Beta]].\n',
       [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
     });
     const cache = fake.metadataCache.getFileCache;
     fake.metadataCache.getFileCache = file => (file.path === TGT ? null : cache(file));
     const p = await plan(deps);
     expect(p.internalStale).toBe(1);
+    expect(p.blockedLinks).toBe(1);
+    expect(p.blockedFiles).toEqual([TGT]);
     const result = await applyManualMerge(deps, p);
-    expect(result.status).toBe('source-kept');
+    expect(result).toMatchObject({ status: 'not-merged', filesChanged: 0, linksRewritten: 0, stale: 1 });
+    expect(fake.read(TGT)).toBe('# Alpha\n\nSee [[Beta]].\n');
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Beta]].\n');
+    expect(fake.processed).toEqual([]);
+    expect(deleted).toEqual([]);
+  });
+
+  it('refuses before any write when another note links to the source from a property (finding 3)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': '---\nup: "[[Beta]]"\n---\nSee [[Beta]].\n',
+      'Notes/Delta.md': '---\nsources:\n  - "[[Beta]]"\n---\nBody.\n',
+    });
+    const p = await plan(deps);
+    expect(p.blockedLinks).toBe(1);
+    expect(p.blockedFiles).toEqual(['Notes/Gamma.md']);
+    const result = await applyManualMerge(deps, p);
+    expect(result.status).toBe('not-merged');
+    expect(fake.read(TGT)).toBe('# Alpha\n');
+    expect(fake.read('Notes/Gamma.md')).toBe('---\nup: "[[Beta]]"\n---\nSee [[Beta]].\n');
+    expect(deleted).toEqual([]);
+  });
+
+  it('does not block on a sources: entry, which #835 leaves for the dead-link scan', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Delta.md': '---\nsources:\n  - "[[Beta]]"\n---\nBody.\n',
+    });
+    const p = await plan(deps);
+    expect(p.blockedLinks).toBe(0);
+    expect((await applyManualMerge(deps, p)).status).toBe('merged');
+  });
+
+  it('escapes an added alias pipe in a callout table inside the target (finding 4)', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n## Beta\n\nHere.\n\n> | a |\n> |---|\n> | [[Beta]] |\n',
+      [SRC]: '# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('> | [[#Beta (merged)\\|Beta]] |');
+  });
+
+  it('shows the text the write gate will write (finding 5)', async () => {
+    const { deps, fake } = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n' });
+    const p = await planManualMerge(deps, {
+      sourcePath: SRC, targetPath: TGT, labels: LABELS, today: TODAY,
+      finalize: c => c.replace('Text.', 'Guarded.'),
+    });
+    expect(p.mergedContent).toContain('## Beta\n\nGuarded.');
+    await applyManualMerge(deps, p);
+    expect(fake.read(TGT)).toBe(p.mergedContent);
+  });
+
+  it('the write gate is idempotent on a merged page, so the preview is what is written (finding 5)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ntype: entity\nsources:\n  - "[[Note One]]"\n---\n# Alpha\n## Facts\nA.\n',
+      [SRC]: '---\nsources:\n  - "[[Note Two]]"\n---\n# Beta\n## History\nB.\n',
+    });
+    const opts = { wikiFolder: 'wiki', preserveCase: false, isWikiContentPage: true };
+    const guard = (c: string): string => applyPageGuard(c, opts).content;
+    const p = await planManualMerge(deps, {
+      sourcePath: SRC, targetPath: TGT, labels: LABELS, today: TODAY, finalize: guard,
+    });
+    expect(guard(p.mergedContent)).toBe(p.mergedContent);
+  });
+
+  it('reports the real partial counts when the link pass throws partway (finding 6)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]] and [[Beta|b]].\n',
+      'Notes/Delta.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    const process = deps.vault.process;
+    deps.vault.process = async (file, fn) => {
+      if (file.path === 'Notes/Delta.md') throw new Error('disk full');
+      return process(file, fn);
+    };
+    const result = await applyManualMerge(deps, p);
+    expect(result).toMatchObject({ status: 'source-kept', filesChanged: 1, linksRewritten: 2, stale: 1 });
+    expect(result.error).toContain('disk full');
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]] and [[Alpha#Beta|b]].\n');
     expect(deleted).toEqual([]);
   });
 
@@ -377,7 +503,7 @@ describe('applyManualMerge', () => {
     expect(result.error).toContain('locked');
   });
 
-  it('keeps the source when new links to it appeared after the preview (finding 8)', async () => {
+  it('refuses before any write when new links to it appeared after the preview (finding 8, round 2 finding 1)', async () => {
     const { deps, fake, deleted } = setup({
       [TGT]: '# Alpha\n',
       [SRC]: '# Beta\n\nText.\n',
@@ -385,9 +511,11 @@ describe('applyManualMerge', () => {
     });
     const p = await plan(deps);
     fake.write('Notes/New.md', 'Also [[Beta]].\n');
+    fake.write('Notes/Prop.md', '---\nup: "[[Beta]]"\n---\n');
     const result = await applyManualMerge(deps, p);
-    expect(result.status).toBe('source-kept');
-    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]].\n');
+    expect(result).toMatchObject({ status: 'not-merged', stale: 2 });
+    expect(fake.read(TGT)).toBe('# Alpha\n');
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Beta]].\n');
     expect(fake.read('Notes/New.md')).toBe('Also [[Beta]].\n');
     expect(deleted).toEqual([]);
   });

@@ -662,6 +662,7 @@ export const DE_TEXTS = {
     mergeNoTargets: 'Es gibt keine andere Wiki-Seite zum Zusammenführen.',
     mergeNotWikiPage: 'Diese Seite ist keine Wiki-Seite und kann nicht zusammengeführt werden.',
     mergePartialFailure: 'In {target} zusammengeführt, aber ein späterer Schritt schlug fehl ({error}), daher bleibt {source} erhalten.',
+    mergeBlocked: 'Nicht zusammengeführt: {count} Link(s) auf {source} lassen sich nicht sicher umschreiben ({files}). Ändere Links in Eigenschaften von Hand oder warte, bis Obsidian die Indizierung beendet hat, und führe dann erneut zusammen. Es wurde nichts geändert.',
     noActiveFile: 'Keine Datei geöffnet',
     mdOnlyFile: 'Nur Markdown-Dateien können aufgenommen werden',
     ingestSingleFileStart: 'Verarbeite: {filename}',

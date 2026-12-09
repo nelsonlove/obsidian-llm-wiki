@@ -10,6 +10,7 @@ import type { Plugin } from 'obsidian';
 import { getText } from '../core/i18n';
 import { localDateStamp } from '../core/format';
 import { getSectionLabels } from '../wiki/system-prompts';
+import { applyPageGuard } from '../wiki/page-write-guard';
 import { planManualMerge, applyManualMerge, type ManualMergeDeps, type ManualMergePlan } from '../wiki/manual-merge';
 import { WikiPageSuggestModal, MergePreviewModal } from '../ui/modals/merge-modals';
 import type { LLMWikiSettings, WikiPageRef } from '../types';
@@ -18,6 +19,9 @@ import type { LLMWikiSettings, WikiPageRef } from '../types';
 export interface MergeEngine {
   isIngesting(): boolean;
   isLintRunning(): boolean;
+  isMerging(): boolean;
+  /** Run the merge's writes holding the engine's merge lock, which ingest and lint wait for. */
+  runMerge<T>(job: () => Promise<T>): Promise<T>;
   getExistingWikiPages(): Promise<WikiPageRef[]>;
   tryReadFile(path: string): Promise<string | null>;
   createOrUpdateFile(path: string, content: string): Promise<void>;
@@ -43,6 +47,22 @@ const fill = (template: string, values: Record<string, string | number>): string
 
 const shortName = (path: string): string => path.replace(/\.md$/, '');
 
+const isBusy = (engine: MergeEngine): boolean =>
+  engine.isIngesting() || engine.isLintRunning() || engine.isMerging();
+
+/** The text that says why a merge cannot run: the links that block it and where they are. */
+export function blockedText(lang: string, source: string, count: number, files: readonly string[]): string {
+  return fill(getText(lang, 'mergeBlocked'), {
+    source: shortName(source),
+    count,
+    files: files.length > 0 ? files.map(shortName).join(', ') : '—',
+  });
+}
+
+/** The same test the engine's write gate uses for "a wiki content page". */
+const isWikiContentPath = (path: string, wikiFolder: string): boolean =>
+  ['entities', 'concepts', 'sources'].some(dir => path.startsWith(`${wikiFolder}/${dir}/`));
+
 /**
  * Merge the page at `sourcePath` into a page the user picks. Resolves when the
  * flow ends: merged, cancelled, refused or failed. Every outcome is told to the
@@ -51,7 +71,7 @@ const shortName = (path: string): string => path.replace(/\.md$/, '');
 export async function mergePageInto(host: MergeHost, sourcePath: string, ui: MergeUi): Promise<void> {
   const lang = host.settings.language;
   const engine = host.wikiEngine;
-  if (engine.isIngesting() || engine.isLintRunning()) {
+  if (isBusy(engine)) {
     ui.notice(getText(lang, 'mergeBusy'));
     return;
   }
@@ -78,6 +98,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     deleteFile: p => engine.deleteFile(p),
   };
   const labels = getSectionLabels(host.settings);
+  const wikiFolder = host.settings.wikiFolder || 'wiki';
 
   try {
     const plan = await planManualMerge(deps, {
@@ -89,14 +110,27 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
         mentionsInSource: labels.mentions_in_source,
       },
       today: localDateStamp(),
+      // The engine runs this gate on the target when it writes it; running it
+      // here too makes the preview show the text that will be written.
+      finalize: content => applyPageGuard(content, {
+        wikiFolder,
+        preserveCase: host.settings.slugCase === 'preserve',
+        isWikiContentPage: isWikiContentPath(target.path, wikiFolder),
+      }).content,
     });
+    // A blocked plan is still previewed, with Confirm disabled and the reason.
     if (!(await ui.confirm(plan))) return;
-    if (engine.isIngesting() || engine.isLintRunning()) {
+    if (isBusy(engine)) {
       ui.notice(getText(lang, 'mergeBusy'));
       return;
     }
 
-    const result = await applyManualMerge(deps, plan);
+    const result = await engine.runMerge(() => applyManualMerge(deps, plan));
+    if (result.status === 'not-merged') {
+      // Refused before any write: nothing to log or re-index.
+      ui.notice(blockedText(lang, sourcePath, result.stale, result.blockedFiles ?? []));
+      return;
+    }
     const values = {
       source: shortName(sourcePath),
       target: shortName(target.path),
@@ -175,6 +209,9 @@ function obsidianMergeUi(plugin: MergeCommandHost): MergeUi {
         content: fill(getText(lang, 'mergePreviewContent'), values),
         confirm: getText(lang, 'mergeConfirm'),
         cancel: getText(lang, 'cancelButton'),
+        blocked: plan.blockedLinks > 0
+          ? blockedText(lang, plan.sourcePath, plan.blockedLinks, plan.blockedFiles)
+          : undefined,
       }, resolve).open();
     }),
     notice: message => { new Notice(message); },

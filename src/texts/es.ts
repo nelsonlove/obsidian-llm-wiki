@@ -661,6 +661,7 @@ export const ES_TEXTS = {
     mergeNoTargets: 'No hay otra página del wiki en la que fusionar.',
     mergeNotWikiPage: 'Esta página no es una página del wiki, así que no se puede fusionar.',
     mergePartialFailure: 'Fusionada en {target}, pero un paso posterior falló ({error}), así que se conserva {source}.',
+    mergeBlocked: 'No se fusionó: {count} enlace(s) a {source} no se pueden reescribir con seguridad ({files}). Cambia a mano los enlaces en las propiedades, o espera a que Obsidian termine de indexar, y vuelve a fusionar. No se cambió nada.',
     noActiveFile: 'No hay ningún archivo abierto',
     mdOnlyFile: 'Solo se pueden ingerir archivos Markdown',
     ingestSingleFileStart: 'Procesando: {filename}',

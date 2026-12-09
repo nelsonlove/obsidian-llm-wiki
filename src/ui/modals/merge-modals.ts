@@ -62,6 +62,8 @@ export interface MergePreviewTexts {
   content: string;
   confirm: string;
   cancel: string;
+  /** Set when the merge cannot run: shown at the top, and Confirm is disabled. */
+  blocked?: string;
 }
 
 /**
@@ -84,6 +86,9 @@ export class MergePreviewModal extends Modal {
     const { contentEl, plan, texts } = this;
     this.modalEl.addClass('llm-wiki-merge-preview-modal');
     contentEl.createEl('h2', { text: texts.title });
+    if (texts.blocked) {
+      contentEl.createEl('p', { text: texts.blocked, cls: 'llm-wiki-merge-warning' });
+    }
     contentEl.createEl('p', { text: texts.section });
     if (plan.collision) {
       contentEl.createEl('p', { text: texts.collision, cls: 'llm-wiki-merge-warning' });
@@ -105,8 +110,9 @@ export class MergePreviewModal extends Modal {
 
     const buttons = contentEl.createDiv({ cls: 'llm-wiki-merge-buttons' });
     buttons.createEl('button', { text: texts.cancel }).addEventListener('click', () => { this.decide(false); });
-    buttons.createEl('button', { text: texts.confirm, cls: 'mod-cta' })
-      .addEventListener('click', () => { this.decide(true); });
+    const confirm = buttons.createEl('button', { text: texts.confirm, cls: 'mod-cta' });
+    if (texts.blocked) confirm.disabled = true;
+    else confirm.addEventListener('click', () => { this.decide(true); });
   }
 
   private decide(confirmed: boolean): void {

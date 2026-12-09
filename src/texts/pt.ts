@@ -661,6 +661,7 @@ export const PT_TEXTS = {
     mergeNoTargets: 'Não há outra página do wiki na qual mesclar.',
     mergeNotWikiPage: 'Esta página não é uma página do wiki, então não pode ser mesclada.',
     mergePartialFailure: 'Mesclada em {target}, mas uma etapa posterior falhou ({error}), então {source} foi mantida.',
+    mergeBlocked: 'Não mesclada: {count} link(s) para {source} não podem ser reescritos com segurança ({files}). Altere à mão os links nas propriedades, ou espere o Obsidian terminar a indexação, e mescle de novo. Nada foi alterado.',
     noActiveFile: 'Nenhum arquivo aberto',
     mdOnlyFile: 'Apenas arquivos Markdown podem ser ingeridos',
     ingestSingleFileStart: 'Ingerindo: {filename}',
