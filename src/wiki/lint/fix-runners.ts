@@ -23,7 +23,7 @@ import { callLlm } from '../../core/llm-dispatch';
 import { LINT_WRITE_INTENT } from '../../types';
 // Only a leading home prefix is stripped: a wiki folder such as `archive/wiki`
 // keeps its full path.
-import { wikiRelPath } from '../../core/wiki-roots';
+import { heldWikiRootPaths, resolveWikiRelPath, wikiRelPath } from '../../core/wiki-roots';
 
 // Issue #94: Status bar "click to cancel" already exists, but the fix-runner
 // functions in this module previously never received the AbortSignal. Each
@@ -254,6 +254,7 @@ export async function runDeadLinkFixes(
   const concurrency = Math.max(1, ctx.settings.pageGenerationConcurrency ?? 1);
   const totalBatches = Math.ceil(unique.length / concurrency);
   console.debug(`[DeadLink] Starting dead-link fix — ${unique.length} links, concurrency=${concurrency}, batches=${totalBatches}`);
+  const wikiRoots = heldWikiRootPaths(ctx);
   try {
     for (let i = 0; i < unique.length; i += concurrency) {
       checkCancelled(signal);
@@ -270,7 +271,8 @@ export async function runDeadLinkFixes(
             const batchIdx = batchStart + idx;
             fixNotice.setMessage(t.lintFixProgress.replace('{current}', String(batchIdx + 1)).replace('{total}', String(unique.length)).replace('{target}', dl.target));
             console.debug(`lintFix: dead link ${batchIdx + 1}/${unique.length}: ${dl.source} -> ${dl.target}`);
-            const sourcePath = `${ctx.settings.wikiFolder}/${dl.source}.md`;
+            // A source in another wiki folder is already a full vault path.
+            const sourcePath = `${resolveWikiRelPath(dl.source, ctx.settings.wikiFolder, wikiRoots)}.md`;
             const result = await ctx.wikiEngine.fixDeadLink(sourcePath, dl.target);
             console.debug(`Dead link fix: ${dl.source} -> ${dl.target}: ${result}`);
             if (!result.includes(t.lintFixNoAction) && !result.startsWith('no action taken') && !result.startsWith('left as dead link')) {

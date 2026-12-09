@@ -113,6 +113,20 @@ describe('fix-runners — AbortSignal propagation', () => {
     expect(callCount).toBeGreaterThanOrEqual(1);
   });
 
+  // Review of PR #2, round 3, finding 1: a dead link's source in another wiki
+  // folder is named by its full path; the home folder is not put in front.
+  it('runDeadLinkFixes fixes a page in another wiki folder at its own path', async () => {
+    const ctx = makeCtx();
+    const seen: string[] = [];
+    (ctx.wikiEngine as unknown as { fixDeadLink: unknown }).fixDeadLink = vi.fn().mockImplementation(async (p: string) => { seen.push(p); return 'ok'; });
+    (ctx.wikiEngine as unknown as { getWikiRootPaths: unknown }).getWikiRootPaths = () => ['wiki', 'topics/music'];
+    await runDeadLinkFixes(ctx, undefined, [
+      { source: 'topics/music/entities/bass', target: 'nowhere' },
+      { source: 'entities/alpha', target: 'nowhere' },
+    ]);
+    expect(seen).toEqual(['topics/music/entities/bass.md', 'wiki/entities/alpha.md']);
+  });
+
   it('fix-runners work normally when no signal provided (backward compat)', async () => {
     const ctx = makeCtx();
     const result = await runDeadLinkFixes(ctx, undefined, [
