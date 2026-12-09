@@ -1,0 +1,254 @@
+import { describe, it, expect } from 'vitest';
+import {
+  globToRegExp,
+  compileWikiFolderRow,
+  computeWikiRoots,
+  getWikiRoots,
+  getWikiRootPaths,
+  rootOf,
+  isInWiki,
+  resolveWikiRelPath,
+  wikiRelPath,
+  claimingRow,
+  rowMatchPreview,
+} from '../../core/wiki-roots';
+import type { WikiFolderRow } from '../../types';
+
+const row = (type: WikiFolderRow['type'], value: string, description?: string, id = value): WikiFolderRow =>
+  ({ id, type, value, ...(description !== undefined ? { description } : {}) });
+
+describe('globToRegExp', () => {
+  it('matches the whole path, not a part of it', () => {
+    expect(globToRegExp('topics').test('topics')).toBe(true);
+    expect(globToRegExp('topics').test('my-topics')).toBe(false);
+    expect(globToRegExp('topics').test('topics/a')).toBe(false);
+  });
+
+  it('`*` matches inside one path segment only', () => {
+    const re = globToRegExp('topics/*');
+    expect(re.test('topics/music')).toBe(true);
+    expect(re.test('topics/music/jazz')).toBe(false);
+    expect(re.test('topics')).toBe(false);
+  });
+
+  it('`**` matches across segments', () => {
+    const re = globToRegExp('topics/**');
+    expect(re.test('topics/music')).toBe(true);
+    expect(re.test('topics/music/jazz')).toBe(true);
+  });
+
+  it('`**/` also matches zero segments', () => {
+    const re = globToRegExp('**/wiki');
+    expect(re.test('wiki')).toBe(true);
+    expect(re.test('a/b/wiki')).toBe(true);
+    expect(re.test('a/b/wikis')).toBe(false);
+  });
+
+  it('`?` matches one character that is not a slash', () => {
+    const re = globToRegExp('area-?');
+    expect(re.test('area-1')).toBe(true);
+    expect(re.test('area-12')).toBe(false);
+    expect(re.test('area-/')).toBe(false);
+  });
+
+  it('escapes regex metacharacters in literal parts', () => {
+    const re = globToRegExp('a.b (c)+');
+    expect(re.test('a.b (c)+')).toBe(true);
+    expect(re.test('aXb (c)+')).toBe(false);
+  });
+});
+
+describe('compileWikiFolderRow', () => {
+  it('a folder row matches exactly that folder, trailing slash ignored', () => {
+    const c = compileWikiFolderRow(row('folder', 'notes/music/'));
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    expect(c.test('notes/music')).toBe(true);
+    expect(c.test('notes/music/jazz')).toBe(false);
+    expect(c.test('notes')).toBe(false);
+  });
+
+  it('a glob row matches by glob', () => {
+    const c = compileWikiFolderRow(row('glob', 'topics/*'));
+    expect(c.ok && c.test('topics/music')).toBe(true);
+  });
+
+  it('a regex row is tested against the whole path', () => {
+    const c = compileWikiFolderRow(row('regex', 'area-\\d+'));
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    expect(c.test('area-12')).toBe(true);
+    expect(c.test('x/area-12')).toBe(false);
+    expect(c.test('area-12x')).toBe(false);
+  });
+
+  it('an invalid regex gives an error and matches nothing', () => {
+    const c = compileWikiFolderRow(row('regex', 'area-('));
+    expect(c.ok).toBe(false);
+    if (c.ok) return;
+    expect(c.error.length).toBeGreaterThan(0);
+  });
+
+  it('an empty value is an error', () => {
+    expect(compileWikiFolderRow(row('folder', '  ')).ok).toBe(false);
+    expect(compileWikiFolderRow(row('glob', '')).ok).toBe(false);
+    expect(compileWikiFolderRow(row('regex', '')).ok).toBe(false);
+  });
+});
+
+describe('computeWikiRoots', () => {
+  const folders = [
+    'wiki', 'wiki/entities', 'wiki/concepts', 'wiki/sources', 'wiki/schema',
+    'topics', 'topics/music', 'topics/music/entities', 'topics/music/concepts',
+    'topics/music/jazz', 'topics/food', 'notes', 'notes/sources',
+  ];
+
+  it('with no rows, the home folder is the only root', () => {
+    const roots = computeWikiRoots('wiki', '', [], folders);
+    expect(roots).toEqual([{ path: 'wiki', home: true, description: '' }]);
+  });
+
+  it('the home folder comes first and carries its description', () => {
+    const roots = computeWikiRoots('wiki', 'General pages', [row('folder', 'topics/food', 'Cooking')], folders);
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'topics/food']);
+    expect(roots[0]).toMatchObject({ home: true, description: 'General pages' });
+    expect(roots[1]).toMatchObject({ home: false, description: 'Cooking', rowId: 'topics/food' });
+  });
+
+  it('a glob row adds every folder it matches, in path order', () => {
+    const roots = computeWikiRoots('wiki', '', [row('glob', 'topics/*')], folders);
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'topics/food', 'topics/music']);
+  });
+
+  it('drops folders inside another root, so no page is counted twice', () => {
+    const roots = computeWikiRoots('wiki', '', [row('glob', 'topics/**')], folders);
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'topics/food', 'topics/music']);
+  });
+
+  it('drops the home folder, its subfolders and its parents', () => {
+    const roots = computeWikiRoots('notes/wiki', '', [row('glob', '**')], ['notes', 'notes/wiki', 'notes/wiki/entities', 'other']);
+    expect(roots.map(r => r.path)).toEqual(['notes/wiki', 'other']);
+  });
+
+  it('drops folders with a reserved name segment', () => {
+    const roots = computeWikiRoots('wiki', '', [row('glob', '*/*')], folders);
+    // notes/sources and wiki/* are dropped; topics/* kept
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'topics/food', 'topics/music']);
+  });
+
+  it('the first row wins when two rows overlap', () => {
+    const roots = computeWikiRoots('wiki', '', [
+      row('folder', 'topics/music', 'first'),
+      row('glob', 'topics/**', 'second'),
+    ], folders);
+    expect(roots.find(r => r.path === 'topics/music')?.description).toBe('first');
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'topics/music', 'topics/food']);
+  });
+
+  it('a folder row counts even when the folder does not exist yet', () => {
+    const roots = computeWikiRoots('wiki', '', [row('folder', 'new-area')], folders);
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'new-area']);
+  });
+
+  it('an invalid row matches nothing and does not throw', () => {
+    const roots = computeWikiRoots('wiki', '', [row('regex', '('), row('folder', 'notes')], folders);
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'notes']);
+  });
+
+  it('drops the config folder', () => {
+    const roots = computeWikiRoots('wiki', '', [row('glob', '*')], ['.obsidian', 'wiki', 'a'], '.obsidian');
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'a']);
+  });
+});
+
+describe('getWikiRoots', () => {
+  it('with no rows it does not list vault folders', () => {
+    const app = { vault: { getAllFolders: () => { throw new Error('should not be called'); } } };
+    expect(getWikiRootPaths(app, { wikiFolder: 'wiki', wikiFolderRows: [] })).toEqual(['wiki']);
+  });
+
+  it('tolerates a missing rows field (old data.json)', () => {
+    const app = { vault: {} };
+    expect(getWikiRootPaths(app, { wikiFolder: 'wiki' } as never)).toEqual(['wiki']);
+  });
+
+  it('uses getAllFolders when present', () => {
+    const app = { vault: { getAllFolders: () => [{ path: 'topics' }, { path: 'topics/a' }], configDir: '.obsidian' } };
+    const roots = getWikiRoots(app, { wikiFolder: 'wiki', wikiFolderRows: [row('glob', 'topics/*')] });
+    expect(roots.map(r => r.path)).toEqual(['wiki', 'topics/a']);
+  });
+
+  it('falls back to folders derived from markdown files', () => {
+    const app = { vault: { getMarkdownFiles: () => [{ path: 'topics/a/entities/x.md' }, { path: 'top.md' }] } };
+    expect(getWikiRootPaths(app, { wikiFolder: 'wiki', wikiFolderRows: [row('glob', 'topics/*')] })).toEqual(['wiki', 'topics/a']);
+  });
+});
+
+describe('rootOf / isInWiki', () => {
+  const roots = ['wiki', 'topics/music'];
+  it('names the root a path is inside', () => {
+    expect(rootOf('wiki/entities/a.md', roots)).toBe('wiki');
+    expect(rootOf('topics/music/concepts/b.md', roots)).toBe('topics/music');
+    expect(rootOf('topics/musical/b.md', roots)).toBeNull();
+    expect(rootOf('other/x.md', roots)).toBeNull();
+  });
+  it('isInWiki follows rootOf', () => {
+    expect(isInWiki('topics/music/x.md', roots)).toBe(true);
+    expect(isInWiki('topics/x.md', roots)).toBe(false);
+  });
+});
+
+describe('wiki-relative paths', () => {
+  const roots = ['wiki', 'topics/music'];
+  it('a home page keeps its home-relative form', () => {
+    expect(wikiRelPath('wiki/entities/a.md', 'wiki')).toBe('entities/a');
+  });
+  it('a page in another root keeps its full vault path', () => {
+    expect(wikiRelPath('topics/music/entities/a.md', 'wiki')).toBe('topics/music/entities/a');
+  });
+  it('resolves a home-relative path into the home folder', () => {
+    expect(resolveWikiRelPath('entities/a', 'wiki', roots)).toBe('wiki/entities/a');
+  });
+  it('resolves a path in another root as is', () => {
+    expect(resolveWikiRelPath('topics/music/entities/a', 'wiki', roots)).toBe('topics/music/entities/a');
+  });
+  it('keeps a path that already carries the home prefix', () => {
+    expect(resolveWikiRelPath('wiki/entities/a', 'wiki', roots)).toBe('wiki/entities/a');
+  });
+});
+
+describe('claimingRow (the "test a folder" box)', () => {
+  const rows = [row('folder', 'topics/music', undefined, 'r1'), row('glob', 'topics/*', undefined, 'r2')];
+  it('names the home folder for a path inside it', () => {
+    expect(claimingRow('wiki', rows, 'wiki/entities')).toEqual({ kind: 'home' });
+  });
+  it('names the first row that matches', () => {
+    expect(claimingRow('wiki', rows, 'topics/music')).toEqual({ kind: 'row', index: 0 });
+    expect(claimingRow('wiki', rows, 'topics/food')).toEqual({ kind: 'row', index: 1 });
+  });
+  it('a path inside a matched folder is claimed by that row', () => {
+    expect(claimingRow('wiki', rows, 'topics/food/entities')).toEqual({ kind: 'row', index: 1 });
+  });
+  it('says none when nothing matches', () => {
+    expect(claimingRow('wiki', rows, 'elsewhere')).toEqual({ kind: 'none' });
+  });
+  it('says reserved for a reserved folder name', () => {
+    expect(claimingRow('wiki', [row('folder', 'x/sources')], 'x/sources')).toEqual({ kind: 'reserved' });
+  });
+});
+
+describe('rowMatchPreview', () => {
+  it('counts the folders one row adds and lists the first few', () => {
+    const folders = ['topics', 'topics/a', 'topics/b', 'topics/c', 'topics/d', 'wiki'];
+    const p = rowMatchPreview('wiki', [row('glob', 'topics/*')], 0, folders, 3);
+    expect(p).toEqual({ ok: true, count: 4, sample: ['topics/a', 'topics/b', 'topics/c'] });
+  });
+  it('reports the error of an invalid row', () => {
+    const p = rowMatchPreview('wiki', [row('regex', '[')], 0, ['a']);
+    expect(p.ok).toBe(false);
+  });
+  it('does not count folders an earlier row already took', () => {
+    const p = rowMatchPreview('wiki', [row('folder', 'topics/a'), row('glob', 'topics/*')], 1, ['topics/a', 'topics/b']);
+    expect(p).toEqual({ ok: true, count: 1, sample: ['topics/b'] });
+  });
+});

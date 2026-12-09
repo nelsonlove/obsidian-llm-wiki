@@ -6,6 +6,18 @@ import {
   WIKI_FOLDER_PLACEHOLDER,
 } from '../../core/prompt-builders';
 
+describe('normalizeLLMPath across wiki folders', () => {
+  it('keeps a path in another wiki folder as is', () => {
+    expect(normalizeLLMPath('topics/music/entities/x.md', 'wiki', ['wiki', 'topics/music'])).toBe('topics/music/entities/x.md');
+  });
+  it('still prefixes a home-relative path', () => {
+    expect(normalizeLLMPath('entities/x.md', 'wiki', ['wiki', 'topics/music'])).toBe('wiki/entities/x.md');
+  });
+  it('without roots, a path outside the home folder is prefixed, as before', () => {
+    expect(normalizeLLMPath('topics/music/entities/x.md', 'wiki')).toBe('wiki/topics/music/entities/x.md');
+  });
+});
+
 describe('normalizeLLMPath', () => {
   it('returns path unchanged when already has correct wikiFolder prefix', () => {
     expect(normalizeLLMPath('mywiki/entities/foo.md', 'mywiki')).toBe('mywiki/entities/foo.md');

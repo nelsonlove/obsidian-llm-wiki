@@ -61,10 +61,12 @@ export interface DeleteEmptyStubsResult {
 
 export async function deleteEmptyStubs(
   ctx: EngineContext,
-  wikiFolder: string
+  /** The home wiki folder, or every wiki folder (`core/wiki-roots.ts`). */
+  wikiFolder: string | readonly string[]
 ): Promise<DeleteEmptyStubsResult> {
+  const wikiFolders: readonly string[] = typeof wikiFolder === 'string' ? [wikiFolder] : wikiFolder;
   const files = ctx.app.vault.getMarkdownFiles()
-    .filter(f => isInFolderScope(f.path, wikiFolder, false) &&
+    .filter(f => wikiFolders.some(w => isInFolderScope(f.path, w, false)) &&
                  !f.path.endsWith('/index.md') &&
                  !f.path.includes('/schema/') &&
                  !f.path.includes('/sources/') &&

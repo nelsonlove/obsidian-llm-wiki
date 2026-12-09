@@ -17,6 +17,18 @@ import type { ExtractionGranularity } from '../constants';
  * bulk work and expects noise reduction.
  */
 export type GranularityScope = 'uniform' | 'per-mode';
+
+/**
+ * One row of the wiki-folder list. `folder` names one folder by its path;
+ * `glob` matches folder paths with `*`, `**` and `?`; `regex` is a regular
+ * expression. Globs and regexes are tested against the whole folder path.
+ */
+export interface WikiFolderRow {
+  id: string;
+  type: 'folder' | 'glob' | 'regex';
+  value: string;
+  description?: string;
+}
 import type { TaskPolicyMap } from './task-policy';
 import type { TEXTS } from '../texts';
 import type { OpenAICodexModelCatalogEntry } from './llm';
@@ -53,7 +65,21 @@ export interface LLMWikiSettings {
    *  `pdfConversionBackend` in v1.27.0 MINOR to reflect the broader scope
    *  (Anthropic Vision + OpenAI Vision support images natively). */
   markdownConversionBackend?: 'native' | 'mineru';
+  /** The home wiki folder. It alone holds index.md, log.md, schema/,
+   *  contradictions/ and sources/. It is also the first wiki folder. */
   wikiFolder: string;
+  /** Optional description of the home folder, sent to the filing step. */
+  wikiHomeDescription?: string;
+  /** More wiki folders, as ordered rows. Empty or absent = only the home
+   *  folder, which is the behaviour from before the rows existed. See
+   *  `core/wiki-roots.ts`. Optional so a settings object written before the
+   *  rows existed is still valid. */
+  wikiFolderRows?: WikiFolderRow[];
+  /** Show the filing pick in a modal for confirmation before a new page is
+   *  written to a wiki folder. */
+  wikiFilingAskMe?: boolean;
+  /** Send up to 5 page titles per wiki folder with the filing list. */
+  wikiFilingSampleTitles?: boolean;
   /**
   /** UI language — the locale the settings panel and modals render in. Keyed
    *  off the TEXTS barrel (11 locales) so adding a locale updates this type. */
@@ -523,6 +549,10 @@ export const DEFAULT_SETTINGS: LLMWikiSettings = {
   model: '',  // No hardcoded default — user must fetch models or enter manually
   markdownConversionBackend: 'native',
   wikiFolder: 'wiki',
+  wikiHomeDescription: '',
+  wikiFolderRows: [],
+  wikiFilingAskMe: false,
+  wikiFilingSampleTitles: false,
   language: 'en',
   wikiLanguage: 'en',
   useCustomWikiLanguage: false,

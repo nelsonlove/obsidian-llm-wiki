@@ -67,11 +67,13 @@ export function isAtOrInFolderScope(
  */
 export function isExcludedFromSourcePicker(
   path: string,
-  wikiFolder: string,
+  /** The home wiki folder, or every wiki folder (`core/wiki-roots.ts`). */
+  wikiFolder: string | readonly string[],
   configDir: string
 ): boolean {
+  const wikiFolders: readonly string[] = typeof wikiFolder === 'string' ? [wikiFolder] : wikiFolder;
   return (
-    isAtOrInFolderScope(path, wikiFolder, false) ||
+    wikiFolders.some(w => isAtOrInFolderScope(path, w, false)) ||
     isAtOrInFolderScope(path, configDir, false)
   );
 }
@@ -89,7 +91,7 @@ export function isInSourceScope(
   filePath: string,
   folderPath: string,
   isRoot: boolean,
-  wikiFolder: string,
+  wikiFolder: string | readonly string[],
   configDir: string
 ): boolean {
   return (
@@ -125,7 +127,7 @@ export function isIngestableSource(
   filePath: string,
   folderPath: string,
   isRoot: boolean,
-  wikiFolder: string,
+  wikiFolder: string | readonly string[],
   configDir: string,
   isUserIgnored: (path: string) => boolean
 ): boolean {

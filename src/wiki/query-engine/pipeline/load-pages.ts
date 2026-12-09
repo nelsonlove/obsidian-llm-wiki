@@ -35,7 +35,7 @@ export interface SectionLabelsLike {
  */
 export async function loadRelevantPagesForQuery(
   pageTitles: string[],
-  wikiFolder: string,
+  wikiFolder: string | readonly string[],
   reader: PageReader,
   sectionLabels: SectionLabelsLike | null,
   queryTerms?: readonly string[],
@@ -67,7 +67,10 @@ export interface LoadedPageForQuery {
  */
 export async function loadRelevantPagesForQueryWithPaths(
   pageTitles: string[],
-  wikiFolder: string,
+  /** The home folder, or the wiki folders with the home folder first
+   *  (`core/wiki-roots.ts`). A title in another wiki folder carries that
+   *  folder's full vault path and is read as is. */
+  wikiFolders: string | readonly string[],
   reader: PageReader,
   sectionLabels: SectionLabelsLike | null,
   /** The query's terms. When given, the paragraphs that matched ride along
@@ -78,6 +81,9 @@ export async function loadRelevantPagesForQueryWithPaths(
   queryTerms?: readonly string[],
 ): Promise<LoadedPageForQuery[]> {
   const pages: LoadedPageForQuery[] = [];
+  const roots: readonly string[] = typeof wikiFolders === 'string' ? [wikiFolders] : wikiFolders;
+  const wikiFolder = roots[0] ?? '';
+  const otherRoots = roots.slice(1);
   const wikiPrefix = wikiFolder + '/';
 
   // The matched-paragraph budget is shared across the whole retrieval. One page
@@ -107,17 +113,20 @@ export async function loadRelevantPagesForQueryWithPaths(
     const withExtension = normalizedTitle.endsWith('.md')
       ? normalizedTitle
       : `${normalizedTitle}.md`;
-    const pagePath = `${wikiFolder}/${withExtension}`;
+    const inOtherRoot = otherRoots.some(r => normalizedTitle.startsWith(`${r}/`));
+    const pagePath = inOtherRoot ? withExtension : `${wikiFolder}/${withExtension}`;
     const content = await reader.tryReadFile(pagePath);
     if (!content) {
       console.warn(`[Load Page] Cannot read page: ${pagePath}`);
       continue;
     }
 
-    const displayTitle = `${wikiFolder}/${normalizedTitle}`;
+    const displayTitle = inOtherRoot ? normalizedTitle : `${wikiFolder}/${normalizedTitle}`;
 
     // Determine the page type from path: "entities/xxx" → entity, "concepts/xxx" → concept, else source.
-    const pathSegment = normalizedTitle.split('/')[0];
+    // A page in another wiki folder: the segment after that folder.
+    const otherRoot = inOtherRoot ? otherRoots.find(r => normalizedTitle.startsWith(`${r}/`)) : undefined;
+    const pathSegment = (otherRoot ? normalizedTitle.slice(otherRoot.length + 1) : normalizedTitle).split('/')[0];
     const pageTypeHint = pathSegment === 'entities'
       ? 'entity'
       : pathSegment === 'concepts'

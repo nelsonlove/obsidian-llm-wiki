@@ -1,0 +1,312 @@
+// One wiki across several folders.
+//
+// The home folder (`settings.wikiFolder`) is always the first wiki folder
+// ("root"). It alone holds index.md, log.md, schema/, contradictions/ and
+// sources/. The rows in `settings.wikiFolderRows` add more roots, and each
+// root keeps its own `entities/` and `concepts/` subfolders.
+//
+// Every reader of wiki pages reads all roots, so the roots form one wiki:
+// a page in one root is found, deduplicated and linked from every root.
+// Only the place where a NEW page is written changes per page.
+//
+// Rules for which folders count as roots:
+//   - the home folder first; nothing inside it and none of its parents;
+//   - rows in order; the first row that claims a folder wins;
+//   - a folder inside an accepted root is not a root (no page is counted twice);
+//   - a folder with a reserved segment (entities, concepts, sources, schema,
+//     contradictions) is not a root;
+//   - the config folder is not a root;
+//   - a `folder` row counts even when its folder does not exist yet;
+//   - a `glob` or `regex` row matches only folders that exist, tested against
+//     the whole folder path.
+//
+// Pure apart from `getWikiRoots`, which reads the folder list from the vault.
+
+import type { WikiFolderRow } from '../types';
+
+export const RESERVED_WIKI_SUBFOLDERS: readonly string[] = [
+  'entities', 'concepts', 'sources', 'schema', 'contradictions',
+];
+
+export interface WikiRoot {
+  /** Vault path of the root folder, without a trailing slash. */
+  path: string;
+  /** True for the home folder. */
+  home: boolean;
+  /** The user's description, '' when none. */
+  description: string;
+  /** The row that added this root (absent for the home folder). */
+  rowId?: string;
+  rowIndex?: number;
+}
+
+export type CompiledWikiFolderRow =
+  | { ok: true; test: (folderPath: string) => boolean }
+  | { ok: false; error: string };
+
+/** Trim, drop leading and trailing slashes. */
+export function normalizeFolderPath(p: string): string {
+  return p.trim().replace(/^\/+/, '').replace(/\/+$/, '');
+}
+
+const REGEX_META = /[\\^$.*+?()[\]{}|]/;
+
+/**
+ * Turn a glob into an anchored regular expression.
+ * `*` matches inside one path segment, `**` matches across segments,
+ * a `**` followed by a slash also matches zero segments, and `?` matches one character that is
+ * not a slash. Every other character is literal.
+ */
+export function globToRegExp(glob: string): RegExp {
+  const g = normalizeFolderPath(glob);
+  let out = '';
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') {
+      if (g[i + 1] === '*') {
+        if (g[i + 2] === '/') {
+          out += '(?:.*/)?';
+          i += 2;
+        } else {
+          out += '.*';
+          i += 1;
+        }
+      } else {
+        out += '[^/]*';
+      }
+    } else if (c === '?') {
+      out += '[^/]';
+    } else if (REGEX_META.test(c)) {
+      out += `\\${c}`;
+    } else {
+      out += c;
+    }
+  }
+  return new RegExp(`^${out}$`);
+}
+
+/** Compile one row. An invalid row reports its error and matches nothing. */
+export function compileWikiFolderRow(row: WikiFolderRow): CompiledWikiFolderRow {
+  const raw = typeof row.value === 'string' ? row.value : '';
+  if (raw.trim().length === 0) return { ok: false, error: 'empty' };
+  if (row.type === 'folder') {
+    const target = normalizeFolderPath(raw);
+    if (target.length === 0) return { ok: false, error: 'empty' };
+    return { ok: true, test: p => normalizeFolderPath(p) === target };
+  }
+  if (row.type === 'glob') {
+    const re = globToRegExp(raw);
+    return { ok: true, test: p => re.test(normalizeFolderPath(p)) };
+  }
+  if (row.type === 'regex') {
+    try {
+      const re = new RegExp(`^(?:${raw.trim()})$`);
+      return { ok: true, test: p => re.test(normalizeFolderPath(p)) };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  return { ok: false, error: `unknown row type` };
+}
+
+/** True when `inner` is `outer` or a folder inside it. */
+function isAtOrUnder(inner: string, outer: string): boolean {
+  return inner === outer || inner.startsWith(`${outer}/`);
+}
+
+function hasReservedSegment(path: string): boolean {
+  return path.split('/').some(seg => RESERVED_WIKI_SUBFOLDERS.includes(seg));
+}
+
+/**
+ * The roots, home first. Pure: `allFolders` is the vault's folder list.
+ */
+export function computeWikiRoots(
+  homeFolder: string,
+  homeDescription: string,
+  rows: readonly WikiFolderRow[] | undefined,
+  allFolders: readonly string[],
+  configDir?: string,
+): WikiRoot[] {
+  const home = normalizeFolderPath(homeFolder);
+  const roots: WikiRoot[] = [{ path: home, home: true, description: homeDescription ?? '' }];
+  if (!rows || rows.length === 0) return roots;
+
+  const config = configDir ? normalizeFolderPath(configDir) : '';
+  const folders = [...new Set(allFolders.map(normalizeFolderPath).filter(p => p.length > 0))].sort();
+
+  const accept = (path: string, row: WikiFolderRow, rowIndex: number): void => {
+    if (path.length === 0) return;
+    if (config && isAtOrUnder(path, config)) return;
+    if (hasReservedSegment(path)) return;
+    // Home: nothing inside it, none of its parents.
+    if (home.length > 0 && (isAtOrUnder(path, home) || isAtOrUnder(home, path))) return;
+    // Other roots: no nesting either way.
+    if (roots.some(r => !r.home && (isAtOrUnder(path, r.path) || isAtOrUnder(r.path, path)))) return;
+    roots.push({
+      path,
+      home: false,
+      description: typeof row.description === 'string' ? row.description : '',
+      rowId: row.id,
+      rowIndex,
+    });
+  };
+
+  rows.forEach((row, rowIndex) => {
+    // Rows come from data.json; a malformed entry is skipped, not trusted.
+    if (!row) return;
+    const compiled = compileWikiFolderRow(row);
+    if (!compiled.ok) return;
+    if (row.type === 'folder') {
+      accept(normalizeFolderPath(row.value), row, rowIndex);
+      return;
+    }
+    for (const f of folders) {
+      if (compiled.test(f)) accept(f, row, rowIndex);
+    }
+  });
+  return roots;
+}
+
+/** The vault shape `getWikiRoots` reads. `App` satisfies it. */
+export interface WikiRootsApp {
+  vault: {
+    getAllFolders?: (includeRoot?: boolean) => Array<{ path: string }>;
+    getMarkdownFiles?: () => Array<{ path: string }>;
+    configDir?: string;
+  };
+}
+
+export interface WikiRootsSettings {
+  wikiFolder: string;
+  wikiHomeDescription?: string;
+  wikiFolderRows?: WikiFolderRow[];
+}
+
+/** Every folder in the vault, by `getAllFolders`, or derived from file paths. */
+export function listVaultFolders(app: WikiRootsApp): string[] {
+  const vault = app.vault;
+  if (typeof vault.getAllFolders === 'function') {
+    return vault.getAllFolders(false).map(f => f.path);
+  }
+  const out = new Set<string>();
+  const files = typeof vault.getMarkdownFiles === 'function' ? vault.getMarkdownFiles() : [];
+  for (const f of files) {
+    const parts = f.path.split('/');
+    for (let i = 1; i < parts.length; i++) out.add(parts.slice(0, i).join('/'));
+  }
+  return [...out];
+}
+
+/**
+ * The roots of the wiki. With no rows this is the home folder alone, and the
+ * vault's folder list is not read.
+ */
+export function getWikiRoots(app: WikiRootsApp, settings: WikiRootsSettings): WikiRoot[] {
+  const rows = Array.isArray(settings.wikiFolderRows) ? settings.wikiFolderRows : [];
+  if (rows.length === 0) {
+    // The value as stored, not normalized: with no rows every caller sees
+    // exactly the home folder string it saw before the rows existed.
+    return [{ path: settings.wikiFolder, home: true, description: settings.wikiHomeDescription ?? '' }];
+  }
+  return computeWikiRoots(
+    settings.wikiFolder ?? '',
+    settings.wikiHomeDescription ?? '',
+    rows,
+    listVaultFolders(app),
+    app.vault.configDir,
+  );
+}
+
+/** The root paths, home first. */
+export function getWikiRootPaths(app: WikiRootsApp, settings: WikiRootsSettings): string[] {
+  return getWikiRoots(app, settings).map(r => r.path);
+}
+
+/** The root a vault path is inside, or null. */
+export function rootOf(path: string, roots: readonly string[]): string | null {
+  for (const r of roots) {
+    if (r.length > 0 && path.startsWith(`${r}/`)) return r;
+  }
+  return null;
+}
+
+/** True when a vault path is inside one of the roots. */
+export function isInWiki(path: string, roots: readonly string[]): boolean {
+  return rootOf(path, roots) !== null;
+}
+
+/**
+ * The link form of a page: home pages are home-relative (`entities/x`), pages
+ * in another root keep their full vault path (`topics/music/entities/x`).
+ * The `.md` suffix is dropped.
+ */
+export function wikiRelPath(vaultPath: string, homeFolder: string): string {
+  const home = normalizeFolderPath(homeFolder);
+  const noExt = vaultPath.endsWith('.md') ? vaultPath.slice(0, -3) : vaultPath;
+  return home.length > 0 && noExt.startsWith(`${home}/`) ? noExt.slice(home.length + 1) : noExt;
+}
+
+/** The inverse of `wikiRelPath`: a link form back to a vault path. */
+export function resolveWikiRelPath(rel: string, homeFolder: string, roots: readonly string[]): string {
+  const home = normalizeFolderPath(homeFolder);
+  if (home.length > 0 && isAtOrUnder(rel, home)) return rel;
+  for (const r of roots) {
+    if (r !== home && r.length > 0 && isAtOrUnder(rel, r)) return rel;
+  }
+  return home.length > 0 ? `${home}/${rel}` : rel;
+}
+
+export type RowClaim =
+  | { kind: 'home' }
+  | { kind: 'row'; index: number }
+  | { kind: 'reserved' }
+  | { kind: 'none' };
+
+/**
+ * Which row claims a folder path, for the "test a folder" box. A path inside
+ * a claimed folder is claimed by the same row.
+ */
+export function claimingRow(
+  homeFolder: string,
+  rows: readonly WikiFolderRow[],
+  folderPath: string,
+): RowClaim {
+  const home = normalizeFolderPath(homeFolder);
+  const path = normalizeFolderPath(folderPath);
+  if (path.length === 0) return { kind: 'none' };
+  if (home.length > 0 && isAtOrUnder(path, home)) return { kind: 'home' };
+  const compiled = rows.map(r => compileWikiFolderRow(r));
+  const parts = path.split('/');
+  for (let n = 1; n <= parts.length; n++) {
+    const prefix = parts.slice(0, n).join('/');
+    if (hasReservedSegment(prefix)) break;
+    if (home.length > 0 && isAtOrUnder(home, prefix)) continue;
+    const index = compiled.findIndex(c => c.ok && c.test(prefix));
+    if (index !== -1) return { kind: 'row', index };
+  }
+  return hasReservedSegment(path) ? { kind: 'reserved' } : { kind: 'none' };
+}
+
+export type RowMatchPreview =
+  | { ok: true; count: number; sample: string[] }
+  | { ok: false; error: string };
+
+/** The roots one row adds, as a count and the first few paths. */
+export function rowMatchPreview(
+  homeFolder: string,
+  rows: readonly WikiFolderRow[],
+  index: number,
+  allFolders: readonly string[],
+  limit = 5,
+  configDir?: string,
+): RowMatchPreview {
+  const row = rows[index];
+  if (!row) return { ok: false, error: 'no row' };
+  const compiled = compileWikiFolderRow(row);
+  if (!compiled.ok) return { ok: false, error: compiled.error };
+  const roots = computeWikiRoots(homeFolder, '', rows, allFolders, configDir)
+    .filter(r => r.rowIndex === index)
+    .map(r => r.path);
+  return { ok: true, count: roots.length, sample: roots.slice(0, limit) };
+}

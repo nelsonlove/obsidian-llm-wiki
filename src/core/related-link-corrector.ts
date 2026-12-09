@@ -95,7 +95,19 @@ export function buildVaultResolver(
       into.set(s, relPath);
     };
     for (const page of vaultIndex.pages) {
-      if (!page.path.startsWith(prefix)) continue;
+      if (!page.path.startsWith(prefix)) {
+        // A page in another wiki folder (`core/wiki-roots.ts`): linked by its
+        // full vault path. The page list holds only wiki pages, so a path
+        // outside the home folder with an entities/ or concepts/ segment is
+        // one of them.
+        const fullRel = page.path.replace(/\.md$/, '');
+        if (!/\/(entities|concepts)\//.test(fullRel)) continue;
+        register(page.title, fullRel, pathByTitle, ambiguousTitles);
+        for (const alias of page.aliases ?? []) {
+          register(alias, fullRel, pathByAlias, ambiguousAliases);
+        }
+        continue;
+      }
       const relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
       // sources/ is never a body-link target (constraints.ts), and
       // contradictions/ pages are not referenced by name.

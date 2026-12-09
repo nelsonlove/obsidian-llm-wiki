@@ -23,6 +23,7 @@ import { buildFolderTree, type TreeNode } from '../../core/build-folder-tree';
 import type { IngestQueue } from '../../core/ingest-queue';
 import { COMPATIBLE_SOURCE_EXTENSIONS } from '../../constants';
 import { isExcludedFromSourcePicker } from '../../core/folder-scope';
+import { getWikiRootPaths } from '../../core/wiki-roots';
 import { slugify } from '../../core/slug';
 import { pageBelongsToNote, noteDriftState, type IngestDiskState } from '../../core/ingest-state';
 import { resolveRowState, type RowState } from './multi-file-row-state';
@@ -128,8 +129,10 @@ export class MultiFileSuggestModal extends Modal {
     // close every <details> and force the user to re-expand
     // folders (the bug v2 fixes). v1.25.0 PR2: include PDFs.
     const compatibleExts: readonly string[] = COMPATIBLE_SOURCE_EXTENSIONS;
+    // Every wiki folder is plugin output, not a source (`core/wiki-roots.ts`).
+    const wikiFolders = getWikiRootPaths(this.app, this.settings);
     const available = this.app.vault.getFiles()
-      .filter(f => !isExcludedFromSourcePicker(f.path, this.wikiFolder, this.app.vault.configDir))
+      .filter(f => !isExcludedFromSourcePicker(f.path, wikiFolders, this.app.vault.configDir))
       .filter(f => compatibleExts.includes(f.extension.toLowerCase()))
       .sort((a, b) => a.path.localeCompare(b.path));
     this.candidates = available;

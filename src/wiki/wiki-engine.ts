@@ -35,6 +35,7 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
+import { getWikiRootPaths, resolveWikiRelPath, rootOf, wikiRelPath } from '../core/wiki-roots';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
 import type { ConversionResult } from '../core/pdf-conversion-types';
@@ -329,11 +330,11 @@ export class WikiEngine {
       // (`entities/Foo`, `concepts/Bar`) — relative to the wiki folder, with NO
       // `wiki/` prefix and NO `.md` suffix. `tryReadFile` expects full vault paths
       // (`wiki/entities/Foo.md`), so normalize before reading.
-      const wikiPrefix = this.settings.wikiFolder + '/';
+      // A path in another wiki folder carries that folder's full vault path
+      // (`core/wiki-roots.ts`), and is read as is.
+      const roots = this.getWikiRootPaths();
       const readTasks = [...allPaths].map(async (path) => {
-        const vaultPath = path.startsWith(wikiPrefix)
-          ? path
-          : `${wikiPrefix}${path}`;
+        const vaultPath = resolveWikiRelPath(path, this.settings.wikiFolder, roots);
         const fullPath = vaultPath.endsWith('.md') ? vaultPath : `${vaultPath}.md`;
         const content = await this.tryReadFile(fullPath);
         return { path, content: content ?? '' };
@@ -343,7 +344,8 @@ export class WikiEngine {
     this.graphCache = new GraphCache({ wikiFolder: this.settings.wikiFolder, loadPages: graphLoader });
     // The wiki folder is read through a closure: `updateSettings` can change it,
     // and the index must follow the current one rather than the one at construction.
-    this.pageIndex = new WikiPageIndex(this.app, () => this.settings.wikiFolder);
+    // It reads every wiki folder, home first (`core/wiki-roots.ts`).
+    this.pageIndex = new WikiPageIndex(this.app, () => this.getWikiRootPaths());
 
     // v1.25.1 Phase C-PR1: index generator (extracted from inline state in
     // WikiEngine). Reads from app.vault via injected closures; never holds App.
@@ -407,9 +409,18 @@ export class WikiEngine {
    * only applies to actual wiki entity/concept/source pages (Issue #170).
    */
   private isInWikiContentFolder(path: string, wikiFolder: string): boolean {
-    return path.startsWith(`${wikiFolder}/entities/`) ||
-           path.startsWith(`${wikiFolder}/concepts/`) ||
-           path.startsWith(`${wikiFolder}/sources/`);
+    if (path.startsWith(`${wikiFolder}/entities/`) ||
+        path.startsWith(`${wikiFolder}/concepts/`) ||
+        path.startsWith(`${wikiFolder}/sources/`)) return true;
+    // Other wiki folders hold entities/ and concepts/ only.
+    const root = rootOf(path, this.getWikiRootPaths());
+    return root !== null && root !== wikiFolder &&
+      (path.startsWith(`${root}/entities/`) || path.startsWith(`${root}/concepts/`));
+  }
+
+  /** The wiki folders, home first. With no extra rows: the home folder alone. */
+  getWikiRootPaths(): string[] {
+    return getWikiRootPaths(this.app, this.settings);
   }
 
   /**
@@ -543,9 +554,12 @@ export class WikiEngine {
   updateSettings(settings: LLMWikiSettings): boolean {
     // Compare BEFORE assigning so a same-folder update doesn't drop the cache.
     const wikiFolderChanged = settings.wikiFolder !== this.settings.wikiFolder;
+    // The other wiki folders key the same caches; a row change drops them too,
+    // without reporting a home-folder change to the caller.
+    const rowsChanged = JSON.stringify(settings.wikiFolderRows ?? []) !== JSON.stringify(this.settings.wikiFolderRows ?? []);
     this.settings = settings;
     this.ctx.settings = settings;
-    if (wikiFolderChanged) {
+    if (wikiFolderChanged || rowsChanged) {
       this.invalidatePageCaches();
     }
     return wikiFolderChanged;
@@ -1535,11 +1549,13 @@ export class WikiEngine {
     {
       const pages = await this.getExistingWikiPages();
       const resolvePath = buildVaultResolver({ wikiFolder: this.settings.wikiFolder, pages });
-      const prefix = this.settings.wikiFolder + '/';
-      const relOf = (path: string) => path.slice(prefix.length).replace(/\.md$/, '');
+      // Home pages are home-relative; a page in another wiki folder keeps its
+      // full vault path, the same form `buildVaultResolver` returns.
+      const relOf = (path: string) => wikiRelPath(path, this.settings.wikiFolder);
       const titleByRel = new Map(pages.map(p => [relOf(p.path), p.title]));
       const folders = (this.settings.watchedFolders ?? []).map(w => w.trim()).filter(Boolean);
       const configDir = this.app.vault.configDir;
+      const wikiFolders = this.getWikiRootPaths();
       const noteTitles = folders.length === 0 ? [] : this.app.vault.getMarkdownFiles()
         // Issue #872 — this list answers "which note names already exist?", not
         // "which files may be ingested?". A file the user excluded from
@@ -1547,7 +1563,7 @@ export class WikiEngine {
         // true link, so the exclusion list must not remove it here. The
         // function that answers the ingest question is a different one
         // (`isIngestableSource`), and it consults the exclusion list.
-        .filter(f => folders.some(w => isInSourceScope(f.path, w, false, this.settings.wikiFolder, configDir)))
+        .filter(f => folders.some(w => isInSourceScope(f.path, w, false, wikiFolders, configDir)))
         .map(f => f.basename);
       // Issue #729 Phase 1 (M0): the model-independent floor. Candidates come from
       // the vault's own link structure via the graph `build-graph` already produces,
@@ -2859,7 +2875,8 @@ export class WikiEngine {
 
   // Issue #103: delete empty stubs without running full lint pipeline
   async deleteEmptyStubs(wikiFolder: string): Promise<DeleteEmptyStubsResult> {
-    return deleteEmptyStubs(this.ctx, wikiFolder);
+    // The home folder stands for the whole wiki: every wiki folder is swept.
+    return deleteEmptyStubs(this.ctx, wikiFolder === this.settings.wikiFolder ? this.getWikiRootPaths() : wikiFolder);
   }
 
   async linkOrphanPage(orphanPath: string): Promise<string[]> {
@@ -2894,11 +2911,16 @@ export class WikiEngine {
     // v1.25.1 Phase C-PR1.8 (Efficiency #2): one getMarkdownFiles() call
     // + 3 prefix filters (was 3 separate calls — each rebuilds the vault
     // file index). On a 5K-page vault this saves ~30-150ms per regen.
+    //
+    // One wiki across several folders: entities and concepts come from every
+    // wiki folder, home first; sources live in the home folder only.
+    const roots = this.getWikiRootPaths();
     const prefix = `${this.settings.wikiFolder}/`;
-    const allWikiPages = this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(prefix));
-    const entities = allWikiPages.filter(f => f.path.startsWith(`${prefix}entities/`));
-    const concepts = allWikiPages.filter(f => f.path.startsWith(`${prefix}concepts/`));
-    const sources = allWikiPages.filter(f => f.path.startsWith(`${prefix}sources/`));
+    const markdown = this.app.vault.getMarkdownFiles();
+    const inRoots = (sub: string) => roots.flatMap(r => markdown.filter(f => f.path.startsWith(`${r}/${sub}/`)));
+    const entities = roots.length > 1 ? inRoots('entities') : markdown.filter(f => f.path.startsWith(`${prefix}entities/`));
+    const concepts = roots.length > 1 ? inRoots('concepts') : markdown.filter(f => f.path.startsWith(`${prefix}concepts/`));
+    const sources = markdown.filter(f => f.path.startsWith(`${prefix}sources/`));
 
     const totalPages = entities.length + concepts.length + sources.length;
     if (totalPages === 0) {

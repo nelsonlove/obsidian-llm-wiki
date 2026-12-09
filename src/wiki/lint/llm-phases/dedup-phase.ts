@@ -34,6 +34,7 @@ import type { LLMClient } from '../../../types';
 import type { LintPhaseContext, DuplicateResult, ScannerPage } from '../types';
 import { DedupResultLLMSchema } from '../../../llm-sdk/output-schemas';
 import { callLlm } from '../../../core/llm-dispatch';
+import { getWikiRootPaths } from '../../../core/wiki-roots';
 import {
   TOKENS_LINT_DEDUP_LLM,
   NOTICE_RATE_LIMIT,
@@ -679,8 +680,9 @@ async function runDedupChunks(
                typeof d.source === 'string' && d.source.length > 0 &&
                typeof d.reason === 'string'
         ).map(d => ({
-          target: normalizeLLMPath(d.target, ctx.settings.wikiFolder),
-          source: normalizeLLMPath(d.source, ctx.settings.wikiFolder),
+          // A pair may hold a page in another wiki folder (`core/wiki-roots.ts`).
+          target: normalizeLLMPath(d.target, ctx.settings.wikiFolder, getWikiRootPaths(ctx.app, ctx.settings)),
+          source: normalizeLLMPath(d.source, ctx.settings.wikiFolder, getWikiRootPaths(ctx.app, ctx.settings)),
           reason: d.reason,
         }))
         // Issue #826: the filter above runs BEFORE `normalizeLLMPath`, so it

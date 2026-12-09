@@ -119,11 +119,17 @@ export function correctLinkPollution(content: string): string {
  * normalizeLLMPath('mywiki/entities/llm.md', 'mywiki')
  * // => 'mywiki/entities/llm.md'
  */
-export function normalizeLLMPath(path: string, wikiFolder: string): string {
+export function normalizeLLMPath(path: string, wikiFolder: string, otherRoots?: readonly string[]): string {
   if (!path) return path;
 
   // If path already has the correct prefix, return unchanged
   if (path.startsWith(wikiFolder + '/') || path === wikiFolder) {
+    return path;
+  }
+
+  // A page in another wiki folder (`core/wiki-roots.ts`) is already a full
+  // vault path; prefixing it with the home folder would point nowhere.
+  if (otherRoots?.some(r => r !== wikiFolder && r.length > 0 && path.startsWith(r + '/'))) {
     return path;
   }
 

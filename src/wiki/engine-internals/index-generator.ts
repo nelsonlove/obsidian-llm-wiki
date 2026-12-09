@@ -125,14 +125,31 @@ export class IndexGenerator {
       const aliasStr = aliases.length > 0 ? ` \`aliases: ${aliases.join(', ')}\`` : '';
       const sourceSlug = this.parseSourceSlug(content);
       const sourceStr = sourceSlug ? ` \`source: ${sourceSlug}\`` : '';
+      const target = this.linkTarget(file, folder);
       if (withSummary) {
         const summary = this.firstBodyLine(content);
-        section += `- [[${folder}/${file.basename}|${file.basename}]]${aliasStr}${sourceStr} - ${summary}\n`;
+        section += `- [[${target}|${file.basename}]]${aliasStr}${sourceStr} - ${summary}\n`;
       } else {
-        section += `- [[${folder}/${file.basename}|${file.basename}]]${aliasStr}${sourceStr}\n`;
+        section += `- [[${target}|${file.basename}]]${aliasStr}${sourceStr}\n`;
       }
     }
     return section;
+  }
+
+  /**
+   * The link target of one index entry. A home page keeps `<folder>/<name>`.
+   * A page in another wiki folder (`core/wiki-roots.ts`) keeps that folder's
+   * vault path in front, so the link and the query path resolve it there.
+   */
+  private linkTarget(file: TFile, folder: string): string {
+    // A caller may pass a file shape without a path; it renders as a home page.
+    const path: string = typeof file.path === 'string' ? file.path : '';
+    const at = path.indexOf(`/${folder}/`);
+    if (at > 0) {
+      const root = path.slice(0, at);
+      if (root !== this.wikiFolder) return `${root}/${folder}/${file.basename}`;
+    }
+    return `${folder}/${file.basename}`;
   }
 
   /**

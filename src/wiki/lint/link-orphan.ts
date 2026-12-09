@@ -6,6 +6,7 @@ import { buildSystemPrompt, getSectionLabels } from '../system-prompts';
 import { parseJsonResponse } from '../../core/json';
 import { cleanWikiIndex, normalizeLLMPath } from '../../core/prompt-builders';
 import { resolveModelForTask } from '../../core/model-resolver';
+import { getWikiRootPaths } from '../../core/wiki-roots';
 import {
   buildOrphanLinkPrompt,
   validateOrphanLinkTarget,
@@ -85,12 +86,15 @@ export async function linkOrphanPage(
   // any of them is the same link, and the label is only presentation.
   const orphanSpellings = orphanLinkSpellings(orphanPath, ctx.settings.wikiFolder);
 
+  // Every wiki folder: the index lists pages from all of them (`core/wiki-roots.ts`).
+  const wikiRoots = getWikiRootPaths(ctx.app, ctx.settings);
   for (const related of result.related_pages) {
     // Defense: normalize any hardcoded "wiki/" prefix from LLM response
-    related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder);
+    related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder, wikiRoots);
     const fullPath = normalizeOrphanPagePath(
       related.page_path,
-      ctx.settings.wikiFolder
+      ctx.settings.wikiFolder,
+      wikiRoots,
     );
     const relatedContent = await ctx.tryReadFile(fullPath);
     if (!relatedContent) continue;
