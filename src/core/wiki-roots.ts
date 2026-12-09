@@ -166,11 +166,24 @@ export function computeWikiRoots(
     return null;
   };
 
+  // A pattern row matches many folders by design, so its refusals are only
+  // the ones the user can act on: a reserved folder (`sources/`, …) and a
+  // folder inside or holding a root the same row added are expected and
+  // not reported. A folder row names one folder, and hears every reason.
+  const worthReporting = (path: string, row: WikiFolderRow, rowIndex: number, refusal: RootRefusal): boolean => {
+    if (row.type === 'folder') return true;
+    if (refusal === 'reserved') return false;
+    if (refusal !== 'nested') return true;
+    return roots.some(r => !r.home && r.rowIndex !== rowIndex && (isAtOrUnder(path, r.path) || isAtOrUnder(r.path, path)));
+  };
+
   const accept = (path: string, row: WikiFolderRow, rowIndex: number): void => {
     if (path.length === 0) return;
     const refusal = refusalOf(path);
     if (refusal !== null) {
-      if (!roots.some(r => !r.home && r.path === path)) onRefused?.(path, rowIndex, refusal);
+      if (!roots.some(r => !r.home && r.path === path) && worthReporting(path, row, rowIndex, refusal)) {
+        onRefused?.(path, rowIndex, refusal);
+      }
       return;
     }
     roots.push({

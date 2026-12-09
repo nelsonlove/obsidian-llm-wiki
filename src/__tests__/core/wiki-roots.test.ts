@@ -308,14 +308,31 @@ describe('computeWikiRoots refusals (review of PR #2, round 4, finding 4)', () =
       '.obsidian',
       (path, rowIndex, reason) => { refused.push({ path, rowIndex, reason }); },
     );
+    // Review of PR #2, round 7, finding 7: a pattern row is not told about a
+    // reserved folder it matched, nor about a folder inside a root it added
+    // itself (`x/sources` is both); a folder that clashes with another row's
+    // root is still reported.
     expect(refused).toEqual([
       { path: '.obsidian', rowIndex: 1, reason: 'config' },
       { path: 'notes', rowIndex: 1, reason: 'home' },
       { path: 'notes/wiki', rowIndex: 1, reason: 'home' },
       { path: 'topics', rowIndex: 1, reason: 'nested' },
       { path: 'topics/music/jazz', rowIndex: 1, reason: 'nested' },
-      { path: 'x/sources', rowIndex: 1, reason: 'reserved' },
     ]);
+  });
+
+  it('a folder row still hears about a reserved segment', () => {
+    const refused: string[] = [];
+    computeWikiRoots('wiki', '', [row('folder', 'x/sources')], ['x', 'x/sources'], undefined,
+      (_path, _rowIndex, reason) => { refused.push(reason); });
+    expect(refused).toEqual(['reserved']);
+  });
+
+  it('a regex row is not told about folders inside a root it added', () => {
+    const refused: string[] = [];
+    computeWikiRoots('wiki', '', [row('regex', 'y(/.*)?')], ['y', 'y/z', 'y/z/w'], undefined,
+      (path) => { refused.push(path); });
+    expect(refused).toEqual([]);
   });
 });
 
