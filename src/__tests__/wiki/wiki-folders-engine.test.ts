@@ -92,6 +92,35 @@ describe('wiki folders through the engine', () => {
     expect(h.stats.vaultMarkdownScans).toBe(scans);
   });
 
+  // Review of PR #2, round 8, finding 5: a conversation ingest files its
+  // pages in one interactive run, ended even when it throws.
+  it('a conversation ingest runs in its own interactive filing run, ended in finally', async () => {
+    const h = createWikiEngineHarness({ files: baseFiles });
+    type Seen = { run: unknown; interactive: boolean };
+    const engine = h.engine as unknown as {
+      conversationIngestor: { ingestConversation: (x: unknown) => Promise<unknown> };
+      filingRun?: unknown; runInteractive: boolean;
+    };
+    const seen: Seen[] = [];
+    engine.conversationIngestor.ingestConversation = async () => {
+      seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
+      throw new Error('model down');
+    };
+    await expect(h.engine.ingestConversation({ messages: [] })).rejects.toThrow('model down');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].run).toBeDefined();
+    expect(seen[0].interactive).toBe(true);
+    expect(engine.filingRun).toBeUndefined();
+    expect(engine.runInteractive).toBe(false);
+
+    // During a file ingest it joins that run and does not end it.
+    const fileRun = { claims: new Map() };
+    engine.filingRun = fileRun;
+    await expect(h.engine.ingestConversation({ messages: [] })).rejects.toThrow('model down');
+    expect(seen[1].run).toBe(fileRun);
+    expect(engine.filingRun).toBe(fileRun);
+  });
+
   // Review of PR #2, round 8, finding 4: a new page's folder is made just
   // before the page is created, and only then.
   it('a new page in a folder the vault does not have gets the folder first', async () => {

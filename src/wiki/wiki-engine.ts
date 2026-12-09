@@ -3037,7 +3037,20 @@ export class WikiEngine {
   // ---- Conversation ingestion delegation ----
 
   async ingestConversation(history: ConversationHistory): Promise<IngestReport> {
-    return this.conversationIngestor.ingestConversation(history);
+    // One filing run for the conversation's pages, as a file ingest has: the
+    // folders computed once, one claim per name, the queued aliases. The user
+    // started it from the query view, so the filing step may ask. Nothing
+    // stops a save during a file ingest: then it joins that run, and leaves
+    // it for that ingest to end.
+    if (this.filingRun) return this.conversationIngestor.ingestConversation(history);
+    this.startFilingRun();
+    this.runInteractive = true;
+    try {
+      return await this.conversationIngestor.ingestConversation(history);
+    } finally {
+      this.endFilingRun();
+      this.runInteractive = false;
+    }
   }
 
   formatConversation(history: ConversationHistory): string {
