@@ -36,6 +36,7 @@ import { UNIVERSAL_LINK_CONSTRAINTS } from '../prompts/constraints';
 import { appendToReviewedPage, type MergeContext } from './merge-page';
 import { assembleFinalContent } from './mentions-integration';
 import { generatePageText } from '../../core/generation-ceiling';
+import { heldWikiRootPaths } from '../../core/wiki-roots';
 
 /**
  * Minimal context contract required by `updateRelatedPage`. Mirrors the real
@@ -52,6 +53,8 @@ export interface RelatedPageContext extends MergeContext {
   getClient(): LLMClient | null;
   buildSystemPrompt(mode: 'full' | 'compact' | 'merge' | 'related'): Promise<string>;
   createOrUpdateFile(path: string, content: string): Promise<void>;
+  /** The wiki folders as the engine caches them; computed when absent. */
+  getWikiRoots?: () => ReadonlyArray<{ path: string }>;
 }
 
 /**
@@ -73,11 +76,12 @@ export async function updateRelatedPage(
   // bare title lookup picked whichever the vault listed first — on a measured
   // vault 573 of the rewrites landed on source pages, whose one-note summary
   // then got the entity prompt, the entity's `new_info`, and the entity-page
-  // Mentions budget. Only the two entity folders are candidates here.
-  const relatedFolders = [
-    `${ctx.settings.wikiFolder}/${WIKI_SUBFOLDERS.entities}/`,
-    `${ctx.settings.wikiFolder}/${WIKI_SUBFOLDERS.concepts}/`,
-  ];
+  // Mentions budget. Only the two entity folders are candidates here, in every
+  // wiki folder (`core/wiki-roots.ts`); a note of the user's never is.
+  const relatedFolders = heldWikiRootPaths(ctx).flatMap(root => [
+    `${root}/${WIKI_SUBFOLDERS.entities}/`,
+    `${root}/${WIKI_SUBFOLDERS.concepts}/`,
+  ]);
   const page = existingPages.find(
     p => p.title === pageName && relatedFolders.some(folder => p.path.startsWith(folder)),
   );

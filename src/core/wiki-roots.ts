@@ -248,6 +248,31 @@ export function wikiContentFolders(rootPaths: readonly string[]): string[] {
   return [home, ...others.flatMap(r => [`${r}/entities`, `${r}/concepts`])];
 }
 
+/**
+ * Where a caller may find the wiki folders already computed: the engine's
+ * cache (`wikiEngine.getWikiRootPaths`, or a context's `getWikiRoots`), else
+ * the settings.
+ */
+export interface WikiRootsSource {
+  app: unknown;
+  settings: WikiRootsSettings;
+  getWikiRoots?: () => ReadonlyArray<{ path: string }>;
+  wikiEngine?: { getWikiRootPaths?: () => string[] };
+}
+
+/** The root paths, home first, from the engine's cache when one is given. */
+export function heldWikiRootPaths(src: WikiRootsSource): string[] {
+  const engine = src.wikiEngine;
+  if (engine && typeof engine.getWikiRootPaths === 'function') return engine.getWikiRootPaths();
+  if (typeof src.getWikiRoots === 'function') return src.getWikiRoots().map(r => r.path);
+  return getWikiRootPaths(src.app as WikiRootsApp, src.settings);
+}
+
+/** `wikiContentFolders` of `heldWikiRootPaths`. */
+export function heldWikiContentFolders(src: WikiRootsSource): string[] {
+  return wikiContentFolders(heldWikiRootPaths(src));
+}
+
 /** `wikiContentFolders` of the current settings. */
 export function getWikiContentFolders(app: WikiRootsApp, settings: WikiRootsSettings): string[] {
   return wikiContentFolders(getWikiRootPaths(app, settings));

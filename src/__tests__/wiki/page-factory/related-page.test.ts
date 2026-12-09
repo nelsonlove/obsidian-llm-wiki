@@ -459,3 +459,39 @@ describe('updateRelatedPage — only entity and concept pages are related target
     expect(ctx.written.get(SOURCE_PATH)).toBe(EXISTING_FM);
   });
 });
+
+// Review of PR #2, round 3, finding 2: a related page may live in another
+// wiki folder's entities/ or concepts/ (`core/wiki-roots.ts`).
+describe('updateRelatedPage — other wiki folders', () => {
+  const OTHER = 'topics/music/entities/X.md';
+  const NOTE = 'topics/music/X.md';
+  function makeOtherCtx(pages: Array<{ path: string; basename: string }>) {
+    const ctx = makeCtx({ pages });
+    ctx.written.set(OTHER, EXISTING_FM);
+    ctx.written.set(NOTE, EXISTING_FM);
+    ctx.app.vault.getAbstractFileByPath = (p: string): unknown =>
+      p === OTHER || p === NOTE ? Object.assign(new TFile(), { path: p, basename: PAGE_TITLE }) : null;
+    // The page index as the engine would hand it, the user's note included,
+    // so the filter here is what keeps it out.
+    ctx.getExistingWikiPages = async () => pages.map(p => ({ path: p.path, title: p.basename, wikiLink: '' }));
+    (ctx as { getWikiRoots?: unknown }).getWikiRoots = () => [
+      { path: 'wiki', home: true, description: '' },
+      { path: 'topics/music', home: false, description: '' },
+    ];
+    return ctx;
+  }
+
+  it('updates an entity page in another wiki folder', async () => {
+    const ctx = makeOtherCtx([{ path: OTHER, basename: PAGE_TITLE }]);
+    const result = await updateRelatedPage(ctx, PAGE_TITLE, makeAnalysis(PAGE_TITLE), { path: 'p.md', basename: 'p' });
+    expect(result).toBe(OTHER);
+    expect(ctx.written.get(OTHER)).toContain('new body');
+  });
+
+  it('never takes a note of the user\'s in that folder', async () => {
+    const ctx = makeOtherCtx([{ path: NOTE, basename: PAGE_TITLE }]);
+    const result = await updateRelatedPage(ctx, PAGE_TITLE, makeAnalysis(PAGE_TITLE), { path: 'p.md', basename: 'p' });
+    expect(result).toBeNull();
+    expect(ctx.written.get(NOTE)).toBe(EXISTING_FM);
+  });
+});
