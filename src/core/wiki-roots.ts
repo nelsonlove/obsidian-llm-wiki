@@ -260,9 +260,18 @@ export function isInWiki(path: string, roots: readonly string[]): boolean {
  * The `.md` suffix is dropped.
  */
 export function wikiRelPath(vaultPath: string, homeFolder: string): string {
-  const home = normalizeFolderPath(homeFolder);
   const noExt = vaultPath.endsWith('.md') ? vaultPath.slice(0, -3) : vaultPath;
-  return home.length > 0 && noExt.startsWith(`${home}/`) ? noExt.slice(home.length + 1) : noExt;
+  return stripHomePrefix(noExt, homeFolder);
+}
+
+/**
+ * The path without a LEADING home-folder prefix; the extension is kept. A
+ * path elsewhere is returned as is: `archive/wiki/x.md` stays whole with the
+ * home folder `wiki`, which `path.replace(home + '/', '')` would not do.
+ */
+export function stripHomePrefix(vaultPath: string, homeFolder: string): string {
+  const home = normalizeFolderPath(homeFolder);
+  return home.length > 0 && vaultPath.startsWith(`${home}/`) ? vaultPath.slice(home.length + 1) : vaultPath;
 }
 
 /** The inverse of `wikiRelPath`: a link form back to a vault path. */

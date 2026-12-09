@@ -1,15 +1,17 @@
 import { EngineContext } from '../../types';
 import { escapeRegex } from './utils';
+import { wikiRelPath } from '../../core/wiki-roots';
 
 export async function fixPollutedPage(
   ctx: EngineContext,
   oldPath: string,
   newBasename: string
 ): Promise<string> {
-  const oldRel = oldPath.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
-  const dir = oldRel.split('/').slice(0, -1).join('/');
-  const newPath = `${ctx.settings.wikiFolder}/${dir}/${newBasename}.md`;
-  const newRel = `${dir}/${newBasename}`;
+  // Link forms strip only a leading home prefix, and the renamed page stays in
+  // its own folder: a page in another wiki folder keeps that folder.
+  const oldRel = wikiRelPath(oldPath, ctx.settings.wikiFolder);
+  const newPath = `${oldPath.split('/').slice(0, -1).join('/')}/${newBasename}.md`;
+  const newRel = wikiRelPath(newPath, ctx.settings.wikiFolder);
 
   const existingAtNew = await ctx.tryReadFile(newPath);
   if (existingAtNew !== null) {

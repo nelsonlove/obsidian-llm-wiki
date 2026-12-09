@@ -46,9 +46,7 @@ function toWikiPageEntry(
 
   // A home page keeps its home-relative link (`entities/x`); a page in another
   // wiki folder keeps its full vault path, so the link still resolves.
-  const relPath = file.path.startsWith(wikiFolder + '/')
-    ? file.path.replace(wikiFolder + '/', '').replace('.md', '')
-    : wikiRelPath(file.path, wikiFolder);
+  const relPath = wikiRelPath(file.path, wikiFolder);
   const body = extractBody(content);
 
   // Issue #592: `title` (below) is the filename slug, not a display name — title-casing a slug can't recover punctuation, spacing, or subscripts a real heading has.

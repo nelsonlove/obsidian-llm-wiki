@@ -13,6 +13,7 @@ import { normalizeQuote, isQuoteGrounded } from './utils';
 import { isStubPage } from '../page-factory/stub-page';
 import { LLMWikiSettings } from '../../types';
 import { linkReducedBody } from '../../core/ingest-state';
+import { wikiRelPath } from '../../core/wiki-roots';
 
 export interface ScannerPage {
   path: string;
@@ -191,7 +192,7 @@ export function scanDeadLinks(
           sluggedTarget !== target &&
           (knownTargets.has(sluggedTarget) || knownTargetsLower.has(sluggedTarget.toLowerCase()));
         if (!isSlugMatch) {
-          const source = path.replace(wikiFolder + '/', '').replace('.md', '');
+          const source = wikiRelPath(path, wikiFolder);
           const key = `${source}::${target}`;
           if (!seen.has(key)) {
             seen.add(key);
@@ -213,7 +214,7 @@ export function scanOrphans(
   const incomingLinks = new Map<string, string[]>();
   const linkRegex = /\[\[([^\]|#]+)(?:[|#][^\]]+)?\]\]/g;
   for (const { path, content } of pageMap.values()) {
-    const sourceRel = path.replace(wikiFolder + '/', '').replace('.md', '');
+    const sourceRel = wikiRelPath(path, wikiFolder);
     // #827: an incoming link written as a code example does not un-orphan a page.
     const scannable = maskCodeRegions(content);
     let match: RegExpExecArray | null;
@@ -233,7 +234,7 @@ export function scanOrphans(
     // graph would count it — but it is never an orphan.
     if (isStubPage(fm)) continue;
     const aliases = Array.isArray(fm?.aliases) ? fm.aliases : [];
-    const relPath = path.replace(wikiFolder + '/', '').replace('.md', '');
+    const relPath = wikiRelPath(path, wikiFolder);
     const nameWithoutExt = basename.replace('.md', '');
     const forms = [basename, nameWithoutExt, relPath, ...aliases];
     const parts = relPath.split('/');

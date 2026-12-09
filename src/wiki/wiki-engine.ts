@@ -2418,7 +2418,7 @@ export class WikiEngine {
 
     const createdPagesList = plannedPaths.length > 0
       ? plannedPaths.map(p => {
-          const relPath = p.replace(this.settings.wikiFolder + '/', '').replace('.md', '');
+          const relPath = wikiRelPath(p, this.settings.wikiFolder);
           const name = relPath.split('/').pop() || relPath;
           return `- [[${relPath}|${name}]]`;
         }).join('\n')

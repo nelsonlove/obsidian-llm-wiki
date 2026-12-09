@@ -18,6 +18,7 @@ import {
 import { normalizeFrontmatterDates, buildSectionLabelsHint, EMPTY_CONTENT_STRIP, MIN_SUBSTANTIVE_CHARS, STUB_MARKER } from './utils';
 import { WIKI_SUBFOLDERS } from '../../constants';
 import { localDateStamp } from '../../core/format';
+import { wikiRelPath } from '../../core/wiki-roots';
 
 
 export async function fillEmptyPage(
@@ -107,6 +108,6 @@ export async function fillEmptyPage(
 
   await ctx.createOrUpdateFile(pagePath, enforced);
 
-  const pageRel = pagePath.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+  const pageRel = wikiRelPath(pagePath, ctx.settings.wikiFolder);
   return `${pageRel} (${beforeLen} → ${enforced.length} chars)`;
 }

@@ -24,6 +24,7 @@ import { PageFactory } from './page-factory';
 import { SourceAnalysisLLMSchema, ConversationDedupStatusLLMSchema } from '../llm-sdk/output-schemas';
 import { callLlm } from '../core/llm-dispatch';
 import { localDateStamp } from '../core/format';
+import { wikiRelPath } from '../core/wiki-roots';
 
 export interface ConversationOrchestration {
   ensureWikiStructure: () => Promise<void>;
@@ -257,7 +258,7 @@ CRITICAL RULES:
 
     const createdPagesList = convPlannedPaths.length > 0
       ? convPlannedPaths.map(p => {
-          const relPath = p.replace(this.ctx.settings.wikiFolder + '/', '').replace('.md', '');
+          const relPath = wikiRelPath(p, this.ctx.settings.wikiFolder);
           const name = relPath.split('/').pop() || relPath;
           return `- [[${relPath}|${name}]]`;
         }).join('\n')

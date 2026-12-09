@@ -31,6 +31,7 @@ import { getLogLabels } from '../../core/log-labels';
 import { dedupPages } from './dedup-pages';
 import { buildLogHeader } from '../../core/log-header';
 import { formatBytes, localDateStamp } from '../../core/format';
+import { stripHomePrefix } from '../../core/wiki-roots';
 
 /** Metrics suffix for ingest log H2 line. */
 export interface IngestMetrics {
@@ -209,7 +210,7 @@ export class LogWriter {
   }
 
   private withoutWikiFolder(path: string): string {
-    return path.replace(this.wikiFolder + '/', '');
+    return stripHomePrefix(path, this.wikiFolder);
   }
 
   /** Format an ingest metrics suffix: ` · 28s · claude-sonnet-4-5 · 4.2KB`. */
