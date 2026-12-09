@@ -1159,3 +1159,28 @@ describe('review round 9', () => {
     await expect(applyManualMerge(deps, p)).rejects.toMatchObject({ code: 'changed' });
   });
 });
+
+describe('review round 10', () => {
+  it('keeps the target\'s own same-page relation item, and still drops one the rewrite made from a link to the source (item 4)', async () => {
+    const { deps } = setup({
+      'wiki/concepts/Epsilon.md': '',
+      [TGT]: [
+        '# Alpha', '',
+        '## Background', '',
+        'Old days.', '',
+        '## Related Concepts', '',
+        '- [[#Background]]',
+        '- [[Beta]]', '',
+      ].join('\n'),
+      [SRC]: [
+        '# Beta', '',
+        'Beta text.', '',
+        '## Related Concepts', '',
+        '- [[concepts/Epsilon|Epsilon]]', '',
+      ].join('\n'),
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('## Related Concepts\n\n- [[#Background]]\n- [[concepts/Epsilon|Epsilon]]\n');
+    expect(p.mergedContent).not.toMatch(/^- \[\[#Beta/m);
+  });
+});

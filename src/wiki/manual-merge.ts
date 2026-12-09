@@ -236,21 +236,26 @@ export async function planManualMerge(
     text: string,
     inPath: string,
     extra: { edits: ReferenceEdit[]; stale: number } = { edits: [], stale: 0 }
-  ): { text: string; stale: number } => {
+  ): { text: string; stale: number; produced: string[] } => {
     const refs = referencesInFileTo(deps, inPath, sourcePath);
-    if (refs === null) return { text: toLf(text), stale: 1 };
+    if (refs === null) return { text: toLf(text), stale: 1, produced: [] };
     let unparsed = extra.stale;
     const edits = [...extra.edits];
+    // The same-page links this rewrite writes for links to the source.
+    const produced: string[] = [];
     for (const r of refs) {
       const spec = internalSpec(r);
       const replacement = rebuildReference(r.ref, spec);
       if (replacement === null) unparsed++;
-      else if (replacement !== r.ref.original) edits.push(r.editTo(replacement, tableVariant(r.ref, spec, replacement)));
+      else {
+        produced.push(replacement);
+        if (replacement !== r.ref.original) edits.push(r.editTo(replacement, tableVariant(r.ref, spec, replacement)));
+      }
     }
     const result = applyEditsToText(text, edits);
     // The headings are found by line, so a link edit must not move a line.
     const moved = lineCount(result.text) !== lineCount(text) ? 1 : 0;
-    return { text: toLf(result.text), stale: result.stale + unparsed + moved };
+    return { text: toLf(result.text), stale: result.stale + unparsed + moved, produced };
   };
   const targetEdited = rewriteInternal(targetOriginal, targetPath);
   const sourceEdited = rewriteInternal(sourceOriginal, sourcePath,
@@ -267,9 +272,13 @@ export async function planManualMerge(
     const base = norm(titleOf(linkpath));
     return base === norm(sourceTitle) || base === norm(titleOf(targetPath));
   };
+  // A same-page link in the target's own list is a relation of the target
+  // (`[[#Background]]`), unless the rewrite above made it from a link to the source.
+  const madeFromSource = (item: string): boolean => targetEdited.produced.some(r => item.includes(r));
   const keyOf = (item: string, kind: RelationKind, from: string): string | null => {
     const link = /^\s*[-*+]\s+!?\[\[([^\]|#]*)/.exec(item);
     if (kind === 'mentionsInSource' || !link) return `text:${item.trim()}`;
+    if (!link[1].trim() && from === targetPath && !madeFromSource(item)) return `text:${item.trim()}`;
     if (isSelf(link[1].trim(), from)) return null;
     const dest = deps.metadataCache.getFirstLinkpathDest(link[1].trim(), from)?.path;
     return `link:${dest ?? norm(titleOf(link[1]))}`;
