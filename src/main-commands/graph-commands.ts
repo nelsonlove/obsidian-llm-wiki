@@ -31,6 +31,7 @@ import {
   getActiveConceptTags,
   getActiveEntityTags,
 } from '../core/tag-vocab';
+import { heldWikiContentFolders } from '../core/wiki-roots';
 import type { LLMWikiSettings } from '../types';
 
 /** The one field of the graph plugin's options this module touches. */
@@ -105,17 +106,24 @@ const GENERATED_WIKI_FILES = ['index.md', 'log.md'] as const;
  * has no defined meaning, and this string is parsed by the search engine, not by
  * the file system.
  */
-export function buildWikiGraphFilter(wikiFolder: string): string {
-  const cleaned = wikiFolder.trim().replace(/^\/+|\/+$/g, '').replace(/"/g, '');
+export function buildWikiGraphFilter(wikiFolder: string, contentFolders: readonly string[] = []): string {
+  const clean = (folder: string) => folder.trim().replace(/^\/+|\/+$/g, '').replace(/"/g, '');
+  const cleaned = clean(wikiFolder);
   // An empty folder is the vault root, and `path:""` matches nothing. The whole
   // vault is what an unfiltered graph already shows, so an empty filter is both
   // the correct result and the honest expression of "no folder configured".
   if (cleaned.length === 0) return '';
+  // One wiki across several folders (`core/wiki-roots.ts`): the home folder
+  // and every other wiki content folder, joined with OR. With the home folder
+  // alone the filter is the single term it always was.
+  const folders = [...new Set([cleaned, ...contentFolders.map(clean)].filter(f => f.length > 0))];
+  const terms = folders.map(f => `path:"${f}/"`);
+  const included = terms.length === 1 ? terms[0] : `(${terms.join(' OR ')})`;
   // The inclusions first, then the exclusions: a reader of the filter string
   // reads it the way the search engine applies it, and a negation in front of
   // the term it negates is harder to check at a glance.
   const excluded = GENERATED_WIKI_FILES.map(file => `-path:"${cleaned}/${file}"`);
-  return [`path:"${cleaned}/"`, ...excluded].join(' ');
+  return [included, ...excluded].join(' ');
 }
 
 /**
@@ -239,6 +247,9 @@ export function readGraphPlugin(app: App): GraphPluginRegistrationLike | null {
 export interface OpenWikiGraphDeps {
   readonly app: App;
   readonly wikiFolder: string;
+  /** Every wiki content folder, home first (`wikiContentFolders`); the
+   *  filter shows them all. Omitted: the home folder alone. */
+  readonly contentFolders?: readonly string[];
   /**
    * The colour groups to merge in, or `undefined` to leave `colorGroups` alone.
    *
@@ -265,7 +276,7 @@ export async function openWikiGraph(deps: OpenWikiGraphDeps): Promise<boolean> {
     return false;
   }
 
-  const filter = buildWikiGraphFilter(deps.wikiFolder);
+  const filter = buildWikiGraphFilter(deps.wikiFolder, deps.contentFolders);
   options.search = filter;
 
   // `undefined` on the deps means "the caller has no tag vocabulary to offer".
@@ -302,6 +313,8 @@ export async function openWikiGraph(deps: OpenWikiGraphDeps): Promise<boolean> {
 export interface WikiGraphHost {
   readonly app: App;
   readonly settings: LLMWikiSettings;
+  /** The engine's cached wiki folders, when it has them. */
+  readonly wikiEngine?: { getWikiRootPaths?: () => string[] };
 }
 
 /**
@@ -329,6 +342,7 @@ export function openWikiGraphForPlugin(host: WikiGraphHost): Promise<boolean> {
   return openWikiGraph({
     app: host.app,
     wikiFolder: host.settings.wikiFolder ?? '',
+    contentFolders: heldWikiContentFolders(host),
     tagGroups: buildTagColorGroups(host.settings),
     text: (key, vars) => localize(host, key, vars),
   });
