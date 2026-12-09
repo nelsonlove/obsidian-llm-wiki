@@ -1,0 +1,292 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  planManualMerge,
+  applyManualMerge,
+  type ManualMergeDeps,
+  type ManualMergeLabels,
+} from '../../wiki/manual-merge';
+import { createFakeLinkVault, type FakeLinkVault } from '../__support__/link-vault';
+
+const SRC = 'wiki/entities/Beta.md';
+const TGT = 'wiki/entities/Alpha.md';
+const TODAY = '2026-12-09';
+const LABELS: ManualMergeLabels = {
+  relatedEntities: 'Related Entities',
+  relatedConcepts: 'Related Concepts',
+  mentionsInSource: 'Mentions in Source',
+};
+
+function setup(files: Record<string, string>): {
+  fake: FakeLinkVault;
+  deps: ManualMergeDeps & { getClient: ReturnType<typeof vi.fn> };
+  deleted: string[];
+} {
+  const fake = createFakeLinkVault(files);
+  const deleted: string[] = [];
+  const deps = {
+    vault: fake.vault,
+    metadataCache: fake.metadataCache,
+    tryReadFile: async (p: string) =>
+      fake.vault.getMarkdownFiles().some(f => f.path === p) ? fake.read(p) : null,
+    createOrUpdateFile: async (p: string, c: string) => { fake.write(p, c); },
+    deleteFile: async (p: string) => { deleted.push(p); fake.remove(p); },
+    // Present only so the test can prove nothing calls it.
+    getClient: vi.fn(() => { throw new Error('manual merge must not reach an LLM'); }),
+  };
+  return { fake, deps, deleted };
+}
+
+const plan = (deps: ManualMergeDeps) =>
+  planManualMerge(deps, { sourcePath: SRC, targetPath: TGT, labels: LABELS, today: TODAY });
+
+describe('planManualMerge — body', () => {
+  it('nests the source body under ## <source title>, drops its H1, demotes its headings', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ntype: entity\n---\n\n# Alpha\n\nAlpha text.\n',
+      [SRC]: [
+        '---', 'type: entity', '---', '',
+        '# Beta', '',
+        'Beta intro.', '',
+        '## History', '',
+        'Old days.', '',
+        '##### Deep', '',
+        '###### Deepest', '',
+        '```', '# not a heading', '```', '',
+      ].join('\n'),
+    });
+    const p = await plan(deps);
+    expect(p.sectionName).toBe('Beta');
+    expect(p.collision).toBe(false);
+    const body = p.mergedContent.slice(p.mergedContent.indexOf('# Alpha'));
+    expect(body).toBe([
+      '# Alpha', '',
+      'Alpha text.', '',
+      '## Beta', '',
+      'Beta intro.', '',
+      '### History', '',
+      'Old days.', '',
+      '###### Deep', '',
+      '###### Deepest', '',
+      '```', '# not a heading', '```', '',
+    ].join('\n'));
+    expect(p.mergedContent).not.toMatch(/^# Beta$/m);
+  });
+});
+
+describe('planManualMerge — relation sections', () => {
+  it('unions relation items into the target sections, dedups, drops self-links, creates a missing section', async () => {
+    const { deps } = setup({
+      'wiki/entities/Gamma.md': '',
+      'wiki/entities/Delta.md': '',
+      'wiki/concepts/Epsilon.md': '',
+      [TGT]: [
+        '# Alpha', '',
+        'Alpha text.', '',
+        '## Related Entities', '',
+        '- [[entities/Gamma|Gamma]]',
+        '- [[entities/Beta|Beta]]', '',
+        '## Mentions in Source', '',
+        '- "a quote" — [[Note One]]', '',
+      ].join('\n'),
+      [SRC]: [
+        '# Beta', '',
+        'Beta text.', '',
+        '## Related Entities', '',
+        '- [[Gamma]]',
+        '- [[entities/Delta|Delta]]',
+        '- [[Alpha]]', '',
+        '## Related Concepts', '',
+        '- [[concepts/Epsilon|Epsilon]]', '',
+        '## Mentions in Source', '',
+        '- "a quote" — [[Note One]]',
+        '- "another" — [[Note Two]]', '',
+      ].join('\n'),
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent.slice(p.mergedContent.indexOf('# Alpha'))).toBe([
+      '# Alpha', '',
+      'Alpha text.', '',
+      '## Beta', '',
+      'Beta text.', '',
+      '## Related Entities', '',
+      '- [[entities/Gamma|Gamma]]',
+      '- [[entities/Delta|Delta]]', '',
+      '## Mentions in Source', '',
+      '- "a quote" — [[Note One]]',
+      '- "another" — [[Note Two]]', '',
+      '## Related Concepts', '',
+      '- [[concepts/Epsilon|Epsilon]]', '',
+    ].join('\n'));
+  });
+});
+
+describe('planManualMerge — frontmatter', () => {
+  it('unions aliases/sources/tags, adds the source title as alias, takes the earlier created and today as updated, target wins conflicts', async () => {
+    const { deps } = setup({
+      [TGT]: [
+        '---', 'type: entity', 'created: 2026-02-01', 'updated: 2026-03-01',
+        'color: red', 'owner: me',
+        'sources:', '  - "[[Note One]]"',
+        'tags:', '  - person',
+        'aliases:', '  - A1',
+        '---', '', '# Alpha', '',
+      ].join('\n'),
+      [SRC]: [
+        '---', 'type: concept', 'created: 2026-01-15', 'updated: 2026-04-01',
+        'color: blue', 'mood: calm', 'owner: me',
+        'sources:', '  - "[[Note One]]"', '  - "[[Note Two]]"',
+        'tags:', '  - place',
+        'aliases:', '  - B1',
+        '---', '', '# Beta', '', 'Text.', '',
+      ].join('\n'),
+    });
+    const p = await plan(deps);
+    const fm = p.mergedContent.slice(0, p.mergedContent.indexOf('\n---', 3) + 4);
+    expect(fm).toContain('type: entity');
+    expect(fm).toContain('created: 2026-01-15');
+    expect(fm).toContain(`updated: ${TODAY}`);
+    expect(fm).toContain('color: red');
+    expect(fm).not.toContain('color: blue');
+    expect(fm).toContain('mood: calm');
+    expect(fm.match(/owner: me/g)).toHaveLength(1);
+    expect(fm).toMatch(/sources:\n {2}- "\[\[Note One\]\]"\n {2}- "\[\[Note Two\]\]"/);
+    expect(fm).toMatch(/tags:\n {2}- "person"\n {2}- "place"/);
+    expect(fm).toMatch(/aliases:\n {2}- "A1"\n {2}- "Beta"\n {2}- "B1"/);
+    expect(p.droppedFrontmatter).toEqual([
+      { key: 'type', sourceValue: 'concept' },
+      { key: 'color', sourceValue: 'blue' },
+    ]);
+  });
+
+  it('writes a frontmatter block when only the source has one', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '---\ntags:\n  - place\n---\n\n# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent.startsWith('---\n')).toBe(true);
+    expect(p.mergedContent).toMatch(/tags:\n {2}- "place"/);
+    expect(p.mergedContent).toMatch(/aliases:\n {2}- "Beta"/);
+  });
+});
+
+describe('planManualMerge — heading collision', () => {
+  it('names the section "<title> (merged)" when the title equals a target heading', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n## Beta\n\nAlready here.\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    expect(p.collision).toBe(true);
+    expect(p.sectionName).toBe('Beta (merged)');
+    expect(p.mergedContent).toContain('## Beta (merged)\n\nText.');
+    await applyManualMerge(deps, p);
+  });
+
+  it('also renames when a source heading equals a target heading, and nests the anchor for it', async () => {
+    const { deps, fake } = setup({
+      [TGT]: '# Alpha\n\n## Notes\n\nA.\n',
+      [SRC]: '# Beta\n\n## Notes\n\nB.\n\n## Unique\n\nC.\n',
+      'Notes/Gamma.md': '[[Beta]] [[Beta#Notes]] [[Beta#Unique]]\n',
+    });
+    const p = await plan(deps);
+    expect(p.collision).toBe(true);
+    expect(p.sectionName).toBe('Beta (merged)');
+    await applyManualMerge(deps, p);
+    expect(fake.read('Notes/Gamma.md')).toBe(
+      '[[Alpha#Beta (merged)|Beta]] [[Alpha#Beta (merged)#Notes]] [[Alpha#Unique]]\n'
+    );
+  });
+});
+
+describe('planManualMerge — links inside the merged page', () => {
+  it('turns target links to the source into same-page heading links', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\nSee [[Beta]], [[Beta|b]] and [[Beta#History]].\n',
+      [SRC]: '# Beta\n\nSee [[Beta#History]].\n\n## History\n\nOld.\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('See [[#Beta]], [[#Beta|b]] and [[#History]].');
+    expect(p.mergedContent).toContain('## Beta\n\nSee [[#History]].');
+  });
+});
+
+describe('applyManualMerge', () => {
+  it('writes the target, rewrites vault links, trashes the source, lists every changed file', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+      'Notes/Other.md': 'Nothing.\n',
+    });
+    const p = await plan(deps);
+    expect(p.filesToChange).toEqual([TGT, 'Notes/Gamma.md']);
+    const result = await applyManualMerge(deps, p);
+    expect(fake.read(TGT)).toBe(p.mergedContent);
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]].\n');
+    expect(deleted).toEqual([SRC]);
+    expect(result).toMatchObject({ status: 'merged', linksRewritten: 1, filesChanged: 1, stale: 0 });
+  });
+
+  it('does not depend on the target cache after the target write (Obsidian indexes late)', async () => {
+    const files = {
+      [TGT]: '# Alpha\n\nSee [[Beta]].\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    };
+    const { deps, fake, deleted } = setup(files);
+    // Freeze every file's cache as it is now, the way the real cache lags a write.
+    const frozen = new Map(Object.keys(files).map(p => [p, fake.metadataCache.getFileCache({ path: p })]));
+    fake.metadataCache.getFileCache = file => frozen.get(file.path) ?? null;
+    const p = await plan(deps);
+    const result = await applyManualMerge(deps, p);
+    expect(result.stale).toBe(0);
+    expect(result.status).toBe('merged');
+    expect(deleted).toEqual([SRC]);
+  });
+
+  it('keeps the source when a link edit was stale (#825 behaviour)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    fake.write('Notes/Gamma.md', 'Changed by hand. See [[Beta]].\n');
+    const result = await applyManualMerge(deps, p);
+    expect(result.status).toBe('source-kept');
+    expect(result.stale).toBe(1);
+    expect(deleted).toEqual([]);
+    expect(fake.read(SRC)).toBe('# Beta\n\nText.\n');
+  });
+
+  it('refuses to write when the target or source changed after the preview', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    fake.write(TGT, '# Alpha\n\nNew text.\n');
+    await expect(applyManualMerge(deps, p)).rejects.toThrow(/changed/);
+    expect(fake.read(TGT)).toBe('# Alpha\n\nNew text.\n');
+    expect(deleted).toEqual([]);
+  });
+
+  it('refuses a self-merge', async () => {
+    const { deps } = setup({ [TGT]: '# Alpha\n' });
+    await expect(
+      planManualMerge(deps, { sourcePath: TGT, targetPath: TGT, labels: LABELS, today: TODAY })
+    ).rejects.toThrow(/same page/);
+  });
+
+  it('never calls an LLM client', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    await applyManualMerge(deps, await plan(deps));
+    expect(deps.getClient).not.toHaveBeenCalled();
+  });
+});

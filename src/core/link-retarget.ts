@@ -163,6 +163,140 @@ export async function retargetLinksToPage(
   return { filesChanged, linksRewritten: linksWritten, stale };
 }
 
+/**
+ * Options for retargeting links to a heading of the target page, for a manual
+ * merge: the source's body now lives under `## <section>` in the target.
+ */
+export interface HeadingRetargetOptions {
+  /** The heading in the target that holds the source's body. */
+  section: string;
+  /** Display text for a link that had none: the source's title, so the rendered text does not change. */
+  sourceTitle: string;
+  /** Files to leave alone. The target goes here: it is rewritten whole, and its cache lags that write. */
+  skipPaths?: ReadonlySet<string>;
+  /**
+   * Map a `#subpath` of the source (`#History`, `#^block`) to the anchor it has
+   * in the target. Default: unchanged. The caller uses it to nest a heading
+   * that the target already has (`#Notes` → `#Section#Notes`).
+   */
+  mapSubpath?: (subpath: string) => string;
+}
+
+/**
+ * Plan the rewrite of every link that resolves to `fromPath` so it points at
+ * the section of `toPath` that now holds the source's body:
+ *
+ *   `[[Source]]`        → `[[Target#Section|Source]]`
+ *   `[[Source|text]]`   → `[[Target#Section|text]]`
+ *   `[[Source#H]]`      → `[[Target#H]]` (through `mapSubpath`)
+ *   `![[Source]]`       → `![[Target#Section]]`
+ *
+ * The link shape (bare title or folder path) is kept as `retargetLinksToPage`
+ * keeps it. Planning is separate from applying so a preview can list every
+ * file before anything is written; call it while `fromPath` still exists.
+ */
+export function planHeadingRetarget(
+  deps: RetargetDeps,
+  fromPath: string,
+  toPath: string,
+  opts: HeadingRetargetOptions
+): FileEdit[] {
+  if (fromPath === toPath) return [];
+  const mapSubpath = opts.mapSubpath ?? ((s: string) => s);
+  const edits: FileEdit[] = [];
+  for (const found of collectResolvingReferences(deps, new Set([fromPath]), opts.skipPaths)) {
+    const newLinkpath = chooseLinkpath(deps.metadataCache, found.file.path, found.linkpath, toPath);
+    const anchor = found.subpath ? mapSubpath(found.subpath) : `#${opts.section}`;
+    let replacement = found.ref.original.replace(
+      `[[${found.ref.link}`,
+      `[[${newLinkpath}${anchor}`
+    );
+    const isEmbed = found.ref.original.startsWith('!');
+    if (!found.subpath && !isEmbed && !hasDisplayText(found.ref)) {
+      replacement = replacement.slice(0, replacement.lastIndexOf(']]')) + `|${opts.sourceTitle}]]`;
+    }
+    if (replacement === found.ref.original) continue;
+    edits.push({ file: found.file, edit: editFor(found.ref, replacement) });
+  }
+  return edits;
+}
+
+/** Apply edits planned by `planHeadingRetarget`, one `vault.process` per file. */
+export async function applyRetargetEdits(
+  deps: RetargetDeps,
+  edits: readonly FileEdit[]
+): Promise<RetargetResult> {
+  const { filesChanged, linksWritten, stale } = await applyFileEdits(deps, edits);
+  return { filesChanged, linksRewritten: linksWritten, stale };
+}
+
+/** True when the reference carries `|display text` after its destination. */
+function hasDisplayText(ref: RetargetReference): boolean {
+  const rest = ref.original.slice(ref.original.indexOf('[[') + 2 + ref.link.length);
+  return /^\\?\|/.test(rest);
+}
+
+/** A reference inside one file, resolved to a given page. */
+export interface InFileReference {
+  ref: RetargetReference;
+  /** The link's destination without its `#subpath`. */
+  linkpath: string;
+  /** The `#subpath`, or the empty string. */
+  subpath: string;
+  /** The edit that puts `replacement` where the reference stands. */
+  editTo(replacement: string): ReferenceEdit;
+}
+
+/**
+ * Every reference written in `filePath` that resolves to `destPath`, in
+ * document order. Unlike the vault-wide collector this reads the one file a
+ * caller names, the file that is going away included: a merge needs the links
+ * inside the two pages it joins, to turn them into same-page heading links.
+ */
+export function referencesInFileTo(
+  deps: RetargetDeps,
+  filePath: string,
+  destPath: string
+): InFileReference[] {
+  const cache = deps.metadataCache.getFileCache({ path: filePath });
+  const references = [...(cache?.links ?? []), ...(cache?.embeds ?? [])]
+    .sort((a, b) => a.position.start.offset - b.position.start.offset);
+  const out: InFileReference[] = [];
+  for (const ref of references) {
+    const hashIndex = ref.link.indexOf('#');
+    const linkpath = hashIndex >= 0 ? ref.link.slice(0, hashIndex) : ref.link;
+    const subpath = hashIndex >= 0 ? ref.link.slice(hashIndex) : '';
+    if (!linkpath) continue;
+    const dest = deps.metadataCache.getFirstLinkpathDest(linkpath, filePath);
+    if (dest?.path !== destPath) continue;
+    out.push({ ref, linkpath, subpath, editTo: replacement => editFor(ref, replacement) });
+  }
+  return out;
+}
+
+/**
+ * Apply edits to a string, descending so earlier offsets stay valid. An edit
+ * whose position no longer holds what the cache promised is counted as stale,
+ * never guessed at.
+ */
+export function applyEditsToText(
+  text: string,
+  edits: readonly ReferenceEdit[]
+): { text: string; applied: number; stale: number } {
+  let next = text;
+  let applied = 0;
+  let stale = 0;
+  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+    if (next.slice(edit.start, edit.end) !== edit.original) {
+      stale++;
+      continue;
+    }
+    next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
+    applied++;
+  }
+  return { text: next, applied, stale };
+}
+
 /** A reference somewhere in the vault that resolves to one of the pages asked about. */
 interface ResolvedReference {
   /** The file the reference is written in. */
@@ -187,13 +321,15 @@ interface ResolvedReference {
  */
 function collectResolvingReferences(
   deps: RetargetDeps,
-  targets: ReadonlySet<string>
+  targets: ReadonlySet<string>,
+  skipPaths?: ReadonlySet<string>
 ): ResolvedReference[] {
   const found: ResolvedReference[] = [];
   if (targets.size === 0) return found;
 
   for (const file of deps.vault.getMarkdownFiles()) {
     if (targets.has(file.path)) continue;
+    if (skipPaths?.has(file.path)) continue;
 
     const cache = deps.metadataCache.getFileCache(file);
     // BODY LINKS ONLY, and #835 is the decision that keeps it that way.
@@ -285,7 +421,7 @@ async function applyFileEdits(
 }
 
 /** One in-place replacement of a reference, at the offsets the cache reported. */
-interface ReferenceEdit {
+export interface ReferenceEdit {
   start: number;
   end: number;
   original: string;
@@ -306,16 +442,10 @@ async function applyEdits(
   let applied = 0;
   let stale = 0;
   await deps.vault.process(file, data => {
-    let next = data;
-    for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
-      if (next.slice(edit.start, edit.end) !== edit.original) {
-        stale++;
-        continue;
-      }
-      next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
-      applied++;
-    }
-    return next;
+    const result = applyEditsToText(data, edits);
+    applied = result.applied;
+    stale = result.stale;
+    return result.text;
   });
   return { applied, stale };
 }
