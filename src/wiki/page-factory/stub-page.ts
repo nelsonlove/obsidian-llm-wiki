@@ -53,6 +53,8 @@ interface ExistingPageLike {
 export function buildStubIdentityResolver(
   pages: ExistingPageLike[],
   wikiFolder: string,
+  /** The other wiki folders, whose entities/ and concepts/ pages count too. */
+  otherRoots: readonly string[] = [],
 ): (name: string) => StubIdentity {
   const prefix = wikiFolder + '/';
   const pathByTitle = new Map<string, string>();
@@ -67,9 +69,18 @@ export function buildStubIdentityResolver(
     into.set(s, relPath);
   };
   for (const page of pages) {
-    if (!page.path.startsWith(prefix)) continue;
-    const relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
-    if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
+    let relPath: string;
+    if (page.path.startsWith(prefix)) {
+      relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
+      if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
+    } else {
+      // A page in another wiki folder (`core/wiki-roots.ts`), by its full
+      // path as `buildVaultResolver` registers it: only its entities/ and
+      // concepts/ hold wiki pages. A page in no wiki folder claims nothing.
+      const inRoot = otherRoots.some(r => page.path.startsWith(`${r}/entities/`) || page.path.startsWith(`${r}/concepts/`));
+      if (!inRoot) continue;
+      relPath = page.path.replace(/\.md$/, '');
+    }
     register(page.title, relPath, pathByTitle, ambiguousTitles);
     for (const alias of page.aliases ?? []) {
       register(alias, relPath, pathByAlias, ambiguousAliases);
@@ -163,6 +174,9 @@ export function buildDissentStubContent(params: {
 
 export interface StubBirthDeps {
   wikiFolder: string;
+  /** The other wiki folders (`core/wiki-roots.ts`): a page with the stub's
+   *  slug in any of them is the same name, and no stub is written. */
+  otherRoots?: readonly string[];
   preserveCase: boolean;
   normalizePath: (p: string) => string;
   fileExists: (path: string) => boolean;
@@ -202,6 +216,14 @@ export async function createDissentStubs(
     const path = stubPath(deps, stub);
     if (claimed.has(path) || deps.fileExists(path)) {
       skipped.push(path);
+      continue;
+    }
+    // The slug may be taken in another wiki folder: that page is the name.
+    const elsewhere = (deps.otherRoots ?? [])
+      .map(root => stubPath({ ...deps, wikiFolder: root }, stub))
+      .find(p => deps.fileExists(p));
+    if (elsewhere !== undefined) {
+      skipped.push(elsewhere);
       continue;
     }
     claimed.add(path);

@@ -1424,7 +1424,7 @@ export class WikiEngine {
         analysis,
         extractBody(rawSource),
         wikiLang,
-        buildStubIdentityResolver(pages, this.settings.wikiFolder),
+        buildStubIdentityResolver(pages, this.settings.wikiFolder, this.getWikiRootPaths().slice(1)),
       );
       // `!table.applied` (no language profile) falls through to the serial
       // path, which reports the missing profile itself.
@@ -2276,6 +2276,7 @@ export class WikiEngine {
       const stubResult = await createDissentStubs(
         {
           wikiFolder: this.settings.wikiFolder,
+          otherRoots: this.getWikiRootPaths().slice(1),
           preserveCase,
           normalizePath,
           fileExists: (p) => this.app.vault.getAbstractFileByPath(p) !== null,
