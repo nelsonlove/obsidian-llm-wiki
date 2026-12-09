@@ -327,24 +327,29 @@ export function applySourcesEditsToText(
 ): { text: string; applied: number; stale: number } {
   const region = sourcesRegion(text);
   if (!region) return { text, applied: 0, stale: edits.length };
-  const wanted = new Map<string, { replacement: string; count: number }>();
+  const stale = { text, applied: 0, stale: edits.length };
+  // Per original: one new link for `keep` of its entries, and `remove` more
+  // entries to drop. Identical entries are rewritten first-come: the first
+  // ones get the new link, the later ones are removed.
+  const wanted = new Map<string, { replacement: string; keep: number; remove: number }>();
   for (const e of edits) {
-    const entry = wanted.get(e.original);
-    if (entry && entry.replacement !== e.replacement) return { text, applied: 0, stale: edits.length };
-    wanted.set(e.original, { replacement: e.replacement, count: (entry?.count ?? 0) + 1 });
+    const entry = wanted.get(e.original) ?? { replacement: '', keep: 0, remove: 0 };
+    if (e.replacement === '') entry.remove++;
+    else if (entry.keep > 0 && entry.replacement !== e.replacement) return stale;
+    else { entry.replacement = e.replacement; entry.keep++; }
+    wanted.set(e.original, entry);
   }
   let part = text.slice(region.start, region.end);
-  for (const [original, { count }] of wanted) {
-    if (part.split(original).length - 1 !== count) return { text, applied: 0, stale: edits.length };
+  for (const [original, { keep, remove }] of wanted) {
+    if (part.split(original).length - 1 !== keep + remove) return stale;
   }
-  for (const [original, { replacement, count }] of wanted) {
-    if (replacement !== '') {
-      part = part.split(original).join(replacement);
-      continue;
-    }
-    for (let i = 0; i < count; i++) {
+  for (const [original, { replacement, keep, remove }] of wanted) {
+    const pieces = part.split(original);
+    // Rewrite the first `keep` occurrences; the rest still read `original`.
+    part = pieces.slice(0, keep + 1).join(replacement) + (remove > 0 ? original : '') + pieces.slice(keep + 1).join(original);
+    for (let i = 0; i < remove; i++) {
       const next = removeSourcesEntry(part, original);
-      if (next === null) return { text, applied: 0, stale: edits.length };
+      if (next === null) return stale;
       part = next;
     }
   }

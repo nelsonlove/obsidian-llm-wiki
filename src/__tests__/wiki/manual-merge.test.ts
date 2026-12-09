@@ -832,6 +832,18 @@ describe('review round 4', () => {
       expect(fake.read('wiki/entities/Delta.md')).toBe('---\nsources: ["[[Alpha]]"]\n---\nBody.\n');
       expect(fake.read('wiki/entities/Eps.md')).toBe('---\nsources:\n  - "[[Alpha]]"\n---\nBody.\n');
     });
+
+    it('rewrites the first of two identical entries and removes the second', async () => {
+      const { deps, fake } = setup({
+        [S_TGT]: '# Alpha\n',
+        [S_SRC]: '# Beta\n',
+        'wiki/entities/Gamma.md': '---\nsources:\n  - "[[Beta]]"\n  - "[[Other]]"\n  - "[[Beta]]"\n---\nBody.\n',
+      });
+      const p = await planSources(deps);
+      expect(p.blockedLinks).toBe(0);
+      expect((await applyManualMerge(deps, p)).status).toBe('merged');
+      expect(fake.read('wiki/entities/Gamma.md')).toBe('---\nsources:\n  - "[[Alpha]]"\n  - "[[Other]]"\n---\nBody.\n');
+    });
   });
 
   describe('a link that changed since the preview (finding 5)', () => {
