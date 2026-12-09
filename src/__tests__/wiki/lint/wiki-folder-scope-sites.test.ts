@@ -249,6 +249,30 @@ describe('PR #384 / #383 — delete-empty-stubs.ts (production function)', () =>
     expect(deleted).toEqual([]);
   });
 
+  // Review of PR #2, round 7, finding 1: another wiki folder is the user's
+  // own folder; only a page the plugin wrote there may go.
+  it('outside the home folder, deletes only pages with a plugin marker', async () => {
+    const deleted: string[] = [];
+    const files: MockVaultFile[] = [
+      { path: 'topics/music/entities/Note.md', basename: 'Note', content: '# Note' },
+      { path: 'topics/music/entities/Gen.md', basename: 'Gen', content: '---\ngeneration_complete: true\n---\n# Gen' },
+      { path: 'topics/music/concepts/Stub.md', basename: 'Stub', content: '---\nstub: true\n---\n# Stub\n\n> Placeholder.' },
+      { path: 'wiki/entities/Empty.md', basename: 'Empty', content: '# Empty' },
+    ];
+    const ctx = {
+      ...makeEngineCtx(files),
+      deleteFile: async (p: string) => { deleted.push(p); },
+    } as unknown as EngineContext;
+
+    await deleteEmptyStubs(ctx, ['wiki', 'topics/music']);
+
+    expect(deleted.sort()).toEqual([
+      'topics/music/concepts/Stub.md',
+      'topics/music/entities/Gen.md',
+      'wiki/entities/Empty.md',
+    ]);
+  });
+
   it('records the failure when deleteFile throws and continues', async () => {
     const deleted: string[] = [];
     const files: MockVaultFile[] = [

@@ -68,6 +68,7 @@ export async function deleteEmptyStubs(
   // Roots, home first: another wiki folder is the user's own folder, and only
   // its entities/ and concepts/ are wiki pages (shape 1).
   const wikiFolders: readonly string[] = typeof wikiFolder === 'string' ? [wikiFolder] : wikiContentFolders(wikiFolder);
+  const homeFolder = wikiFolders[0] ?? '';
   const files = ctx.app.vault.getMarkdownFiles()
     .filter(f => wikiFolders.some(w => isInFolderScope(f.path, w, false)) &&
                  !f.path.endsWith('/index.md') &&
@@ -106,6 +107,10 @@ export async function deleteEmptyStubs(
       // The stub test is `isEmptyStub`, not `isStubPage` — the marker is set by
       // two writers whose bodies differ; see its doc comment above.
       if (!isPageEmpty(content) && !(isStubPage(fm) && isEmptyStub(content))) continue;
+      // Outside the home folder the folder is the user's own (shape 1): a
+      // short note there is theirs unless the plugin wrote it, which its
+      // stub marker or its `generation_complete` key shows.
+      if (!isInFolderScope(file.path, homeFolder, false) && !isStubPage(fm) && !(fm && 'generation_complete' in fm)) continue;
       collectable.push(file.path);
     } catch (e) {
       recordFailure(file.path, e);
