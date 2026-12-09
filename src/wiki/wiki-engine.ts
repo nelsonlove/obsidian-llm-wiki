@@ -202,6 +202,9 @@ export class WikiEngine {
   private filingRun: FilingRunState | undefined;
   /** True while a user-started (interactive) ingest runs. */
   private runInteractive = false;
+  /** Whether the file ingest now running started its filing run (it may
+   *  have joined a conversation save's run instead). */
+  private ingestStartedRun = false;
   private onProgress: ((message: string) => void) | null;
   private onDone: ((report: IngestReport) => void) | null;
   /**
@@ -469,6 +472,23 @@ export class WikiEngine {
   private startFilingRun(): void {
     this.filingRun = undefined;
     this.filingRun = { ...createFilingRunState(), roots: this.getWikiRoots() };
+  }
+
+  /** Start a filing run, or join the one open now (a file ingest and a
+   *  conversation save may overlap). True when this call started it: only
+   *  the starter sets the run's interactive flag, and only it ends the run
+   *  (`closeFilingRun`). */
+  private openFilingRun(interactive: boolean): boolean {
+    if (this.filingRun) return false;
+    this.startFilingRun();
+    this.runInteractive = interactive;
+    return true;
+  }
+
+  private closeFilingRun(started: boolean): void {
+    if (!started) return;
+    this.endFilingRun();
+    this.runInteractive = false;
   }
 
   /** This engine as the holder of the wiki-folder cache (`heldWikiRootPaths`). */
@@ -1479,8 +1499,8 @@ export class WikiEngine {
     } finally {
       this.triageContradictions = null;
       this.pendingMoves = [];
-      this.endFilingRun();
-      this.runInteractive = false;
+      this.closeFilingRun(this.ingestStartedRun);
+      this.ingestStartedRun = false;
       this.endIngestion();
     }
   }
@@ -2237,9 +2257,9 @@ export class WikiEngine {
     // A batch context is what a folder or file-list ingest has; a single file is
     // the command that hands one path to `ingestSource`.
     this.ctx.granularity = resolveGranularity(this.settings, ingestModeOf(opts?.batchCtx));
-    // The filing step's run state: wiki folders computed once, fresh claims.
-    this.startFilingRun();
-    this.runInteractive = opts?.interactive === true || opts?.userStarted === true;
+    // The filing step's run state: wiki folders computed once, fresh claims;
+    // or the run of a conversation save that is open now, joined.
+    this.ingestStartedRun = this.openFilingRun(opts?.interactive === true || opts?.userStarted === true);
 
     // Setup cancellation support
     // v1.25.0 PR3 follow-up #7 (Bug C): AbortController / onIngestionStart
@@ -3033,14 +3053,11 @@ export class WikiEngine {
     // started it from the query view, so the filing step may ask. Nothing
     // stops a save during a file ingest: then it joins that run, and leaves
     // it for that ingest to end.
-    if (this.filingRun) return this.conversationIngestor.ingestConversation(history);
-    this.startFilingRun();
-    this.runInteractive = true;
+    const started = this.openFilingRun(true);
     try {
       return await this.conversationIngestor.ingestConversation(history);
     } finally {
-      this.endFilingRun();
-      this.runInteractive = false;
+      this.closeFilingRun(started);
     }
   }
 

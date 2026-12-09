@@ -5,6 +5,7 @@
 // pages from every wiki folder, and the page index reads them all.
 
 import { describe, it, expect, vi } from 'vitest';
+import { TFile } from 'obsidian';
 import { createWikiEngineHarness } from '../__support__/wiki-engine-harness';
 import { buildCoCitationGraph } from '../../core/co-citation';
 import { createFilingRunState } from '../../wiki/page-factory/path-resolution';
@@ -127,6 +128,71 @@ describe('wiki folders through the engine', () => {
     await expect(h.engine.ingestConversation({ messages: [] })).rejects.toThrow('model down');
     expect(seen[1].run).toBe(fileRun);
     expect(engine.filingRun).toBe(fileRun);
+  });
+
+  // Review of PR #2, round 9, item 4: a file ingest joins a run already open
+  // (a conversation save), as a save joins an ingest's run; only the run's
+  // starter sets its interactive flag and ends it.
+  describe('one filing run for a save and an ingest that overlap', () => {
+    const NOTE = 'Notizen/overlap.md';
+    const note = () => Object.assign(new TFile(), { path: NOTE, name: 'overlap.md', basename: 'overlap', extension: 'md' });
+    const analysis = JSON.stringify({ source_title: 'Overlap', summary: 'S.', entities: [], concepts: [], related_pages: [], key_points: [] });
+    type Engine = {
+      conversationIngestor: { ingestConversation: (x: unknown) => Promise<unknown> };
+      planPageSet: (...a: unknown[]) => Promise<unknown>;
+      filingRun?: unknown; runInteractive: boolean;
+    };
+    const harness = () => {
+      const h = createWikiEngineHarness({ files: { ...baseFiles, [NOTE]: '# Overlap\n\nBody.' }, llmResponses: [analysis] });
+      return { h, engine: h.engine as unknown as Engine };
+    };
+
+    it('a save during an ingest joins its run and leaves it open', async () => {
+      const { h, engine } = harness();
+      const seen: Array<{ run: unknown; interactive: boolean }> = [];
+      engine.conversationIngestor.ingestConversation = async () => {
+        seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
+        return {};
+      };
+      const plan = engine.planPageSet.bind(h.engine);
+      engine.planPageSet = async (...a: unknown[]) => {
+        const ingestRun = engine.filingRun;
+        await h.engine.ingestConversation({ messages: [] });
+        seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
+        expect(seen[0].run).toBe(ingestRun);
+        return plan(...a);
+      };
+      await h.engine.ingestSource(note());
+      expect(seen).toHaveLength(2);
+      expect(seen[0].run).toBeDefined();
+      expect(seen[1].run).toBe(seen[0].run);
+      expect(seen[0].interactive).toBe(false);
+      expect(engine.filingRun).toBeUndefined();
+    });
+
+    it('an ingest during a save joins its run and leaves it open', async () => {
+      const { h, engine } = harness();
+      const seen: Array<{ run: unknown; interactive: boolean }> = [];
+      const plan = engine.planPageSet.bind(h.engine);
+      engine.planPageSet = async (...a: unknown[]) => {
+        seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
+        return plan(...a);
+      };
+      engine.conversationIngestor.ingestConversation = async () => {
+        const saveRun = engine.filingRun;
+        await h.engine.ingestSource(note());
+        seen.push({ run: engine.filingRun, interactive: engine.runInteractive });
+        expect(seen[0].run).toBe(saveRun);
+        return {};
+      };
+      await h.engine.ingestConversation({ messages: [] });
+      expect(seen).toHaveLength(2);
+      expect(seen[0].run).toBeDefined();
+      expect(seen[1]).toEqual({ run: seen[0].run, interactive: true });
+      expect(seen[0].interactive).toBe(true);
+      expect(engine.filingRun).toBeUndefined();
+      expect(engine.runInteractive).toBe(false);
+    });
   });
 
   // Review of PR #2, round 8, finding 4: a new page's folder is made just
