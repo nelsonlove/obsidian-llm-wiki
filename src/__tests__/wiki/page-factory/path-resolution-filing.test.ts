@@ -510,7 +510,14 @@ describe('one run, two pages with the same name (review of PR #2, finding 6)', (
     const a = await resolvePagePath(ctx, 'Hi-Hat', 'entity', 'A pair of cymbals.');
     const b = await resolvePagePath(ctx, 'Hi Hat', 'entity', 'Same cymbals.');
     expect(b.path).toBe(a.path);
+    // Review of PR #2, round 8, finding 2: the page exists but its merge for
+    // this run is still in flight; an alias added now would be overwritten
+    // by that merge's write. It is queued, and added after the run.
+    expect(files.get('topics/music/entities/Hi-Hat.md')).not.toContain('"Hi Hat"');
+    files.set('topics/music/entities/Hi-Hat.md', '---\ntitle: Hi-Hat\naliases: []\n---\n# Hi-Hat\n\nMerged body.\n');
+    await applyQueuedAliases(ctx, run);
     expect(files.get('topics/music/entities/Hi-Hat.md')).toContain('"Hi Hat"');
+    expect(files.get('topics/music/entities/Hi-Hat.md')).toContain('Merged body.');
   });
 
   // Review of PR #2, round 5, finding 7: the claimed page may not be written

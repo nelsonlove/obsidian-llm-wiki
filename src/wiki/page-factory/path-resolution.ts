@@ -478,16 +478,14 @@ export async function resolvePagePath(
     const path = await earlier;
     if (path !== null) {
       // Another spelling of the same name ("Hi Hat" after "Hi-Hat"): keep it
-      // as an alias, as a decided match does. A page not written yet gets
-      // it queued, and `applyQueuedAliases` adds it after the run's writes.
+      // as an alias, as a decided match does. Always queued, and added by
+      // `applyQueuedAliases` after the run's writes: the page may not be
+      // written yet, or its merge for this run may be in flight, and that
+      // write would overwrite an alias added now.
       const first = run.claimNames?.get(key);
       if (first !== undefined && first !== name) {
-        if ((await ctx.tryReadFile(path)) === null && run.queuedAliases) {
-          run.queuedAliases.set(path, [...(run.queuedAliases.get(path) ?? []), name]);
-        } else {
-          const pages = await ctx.getExistingWikiPages();
-          await appendAliases(ctx, path, [name], aliasClaimsFromPages(pages, path));
-        }
+        run.queuedAliases ??= new Map();
+        run.queuedAliases.set(path, [...(run.queuedAliases.get(path) ?? []), name]);
       }
       return { path };
     }
