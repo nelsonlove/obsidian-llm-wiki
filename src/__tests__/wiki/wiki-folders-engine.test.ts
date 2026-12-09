@@ -99,4 +99,22 @@ describe('wiki folders through the engine', () => {
     engine.recordCoCitationWrite('topics/music/rehearsal notes.md', 'A user note.');
     expect([...engine.coCitationRun.paths]).toEqual(['topics/music/entities/delta']);
   });
+
+  // Review of PR #2, round 4, finding 1: the summary is written before its
+  // new pages are filed, so it links them by their home path. The end-of-run
+  // pass re-points those links to where the pages landed.
+  it('the end-of-run pass re-points the summary to a new page filed in another folder', async () => {
+    const h = createWikiEngineHarness({
+      files: {
+        ...baseFiles,
+        'wiki/sources/session.md': '---\ntype: source\n---\n# Session\n\n## Pages\n\n- [[entities/delta|delta]]\n- [[entities/alpha|alpha]]\n',
+        'topics/music/entities/delta.md': page('Delta', 'Delta summary.'),
+      },
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    });
+    await h.engine.repointLinksAfterRun(['wiki/sources/session.md', 'topics/music/entities/delta.md', 'wiki/entities/alpha.md']);
+    const summary = h.files.get('wiki/sources/session.md')!;
+    expect(summary).toContain('- [[topics/music/entities/delta|delta]]');
+    expect(summary).toContain('- [[entities/alpha|alpha]]');
+  });
 });

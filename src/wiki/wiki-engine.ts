@@ -336,6 +336,7 @@ export class WikiEngine {
       apiDelay: ms => this.apiDelay(ms),
       generateIndex: () => this.generateIndexFromEngine(),
       updateLog: (op, analysis, contradictions) => this.updateLog(op, analysis, contradictions),
+      repointLinksAfterRun: paths => this.repointLinksAfterRun(paths),
     };
     this.conversationIngestor = new ConversationIngestor(ctx, this.pageFactory, orch);
 

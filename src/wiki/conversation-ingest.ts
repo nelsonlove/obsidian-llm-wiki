@@ -31,6 +31,12 @@ export interface ConversationOrchestration {
   apiDelay: (ms?: number) => Promise<void>;
   generateIndex: () => Promise<void>;
   updateLog: (operation: string, analysis: SourceAnalysis, contradictions: ContradictionInfo[]) => Promise<void>;
+  /**
+   * End-of-run link pass (WikiEngine.repointLinksAfterRun). The summary is
+   * written before its pages are filed, so a new page filed in another wiki
+   * folder (`core/wiki-roots.ts`) is linked by its home path until this runs.
+   */
+  repointLinksAfterRun?: (pagePaths: string[]) => Promise<unknown>;
 }
 
 export interface ConversationHistory {
@@ -336,7 +342,7 @@ CRITICAL RULES:
     }
 
     this.ctx.onProgress?.(getText(this.ctx.settings.language, 'convGeneratingIndex'));
-    await this.orch.generateIndex();
+    await this.repointThenIndex(parsed);
     // The merge triage fires `onContradiction` here too, but nothing collects
     // it for a conversation run yet — the entry and the report say zero.
     await this.orch.updateLog('conversation', parsed, []);
@@ -361,6 +367,16 @@ CRITICAL RULES:
 
     this.ctx.onDone?.(report);
     return report;
+  }
+
+  /**
+   * The summary was written before its pages were filed: re-point its links
+   * (and the pages' own) to where the pages landed, then build the index, as
+   * a file ingest does in the same order.
+   */
+  private async repointThenIndex(parsed: SourceAnalysis): Promise<void> {
+    await this.orch.repointLinksAfterRun?.([...parsed.created_pages, ...(parsed.updated_pages ?? [])]);
+    await this.orch.generateIndex();
   }
 
   private async checkDedup(wikiIndex: string, conversationText: string): Promise<string> {
