@@ -10,7 +10,7 @@ vi.mock('obsidian', () => ({
   TFolder: class {},
 }));
 
-import { refusedStatusText, claimText } from '../../ui/settings-sections/wiki-folders-section';
+import { refusedStatusText, claimText, createTestBox } from '../../ui/settings-sections/wiki-folders-section';
 import { TEXTS } from '../../texts';
 
 const getText = (key: keyof typeof TEXTS.en): string => String(TEXTS.en[key]);
@@ -33,6 +33,20 @@ describe('wiki folders: refusal text', () => {
   it('puts a path with $ patterns or a placeholder in as it is', () => {
     expect(refusedStatusText(getText, [{ path: 'a$&b/{reason}', reason: 'home' }]))
       .toBe('a$&b/{reason} is not added: it is the home wiki folder, inside it, or a parent of it');
+  });
+
+  // Review of PR #2, round 8, finding 6: a row edit, move or delete updates
+  // the answer for the path already typed in the test box.
+  it('the test box answers again for the typed path when the rows change', () => {
+    let rows = ['a'];
+    const shown: string[] = [];
+    const box = createTestBox(value => `${value} by ${rows.join(',')}`, text => { shown.push(text); });
+    box.query('x');
+    rows = ['b', 'a'];
+    box.refresh();
+    box.query('  ');
+    box.refresh();
+    expect(shown).toEqual(['x by a', 'x by b,a', '', '']);
   });
 
   it('no refused folder, no text', () => {

@@ -138,7 +138,10 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
   // The tab's constructor already copied the rows through copyWikiFolderRows;
   // a list check here keeps a later bad assignment from breaking the panel.
   const rows = (): WikiFolderRow[] => (Array.isArray(tempSettings.wikiFolderRows) ? tempSettings.wikiFolderRows : []);
-  const setRows = (next: WikiFolderRow[]): void => { tempSettings.wikiFolderRows = next; };
+  // Every row edit, move and delete comes through here, so the test box
+  // answers again for the path typed in it.
+  let refreshTest = (): void => {};
+  const setRows = (next: WikiFolderRow[]): void => { tempSettings.wikiFolderRows = next; refreshTest(); };
   const allFolders = listVaultFolders(tab.app);
 
   new Setting(containerEl)
@@ -259,28 +262,44 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
         drawRows();
       }));
 
-  renderTestFolder(tab, containerEl, rows);
+  refreshTest = renderTestFolder(tab, containerEl, rows);
+}
+
+/** The test box's state: the path typed last, answered again on `refresh`
+ *  when the rows change. An empty path shows nothing. */
+export function createTestBox(
+  answer: (path: string) => string,
+  show: (text: string) => void,
+): { query(path: string): void; refresh(): void } {
+  let path = '';
+  const render = (): void => { show(path.trim().length === 0 ? '' : answer(path)); };
+  return {
+    query: (value: string): void => { path = value; render(); },
+    refresh: render,
+  };
 }
 
 /** The "test a folder" box, under the rows. The two filing toggles live in
- *  the bottom Advanced settings panel (AGENTS.md settings-panel rule). */
+ *  the bottom Advanced settings panel (AGENTS.md settings-panel rule).
+ *  Returns the refresh the rows call when they change. */
 function renderTestFolder(
   tab: LLMWikiSettingTab,
   containerEl: HTMLElement,
   rows: () => WikiFolderRow[],
-): void {
+): () => void {
   const { tempSettings } = tab;
   // "Test a folder": which row claims a path.
   const testSetting = new Setting(containerEl)
     .setName(tab.getText('wikiFoldersTestName'))
     .setDesc(tab.getText('wikiFoldersTestDesc'));
   const testResultEl = testSetting.descEl.createDiv({ cls: 'llm-wiki-folder-test-result' });
+  const box = createTestBox(value => {
+    const current = rows();
+    const claim = claimingRow(tempSettings.wikiFolder, current, value, listVaultFolders(tab.app), tab.app.vault.configDir);
+    return claimText(key => tab.getText(key), claim, current);
+  }, text => { testResultEl.setText(text); });
   testSetting.addText(text => text
     .setPlaceholder(tab.getText('wikiFoldersTestPlaceholder'))
-    .onChange(value => {
-      if (value.trim().length === 0) { testResultEl.setText(''); return; }
-      const current = rows();
-      const claim = claimingRow(tempSettings.wikiFolder, current, value, listVaultFolders(tab.app), tab.app.vault.configDir);
-      testResultEl.setText(claimText(key => tab.getText(key), claim, current));
-    }));
+    .onChange(value => { box.query(value); }));
+  return () => { box.refresh(); };
 }
