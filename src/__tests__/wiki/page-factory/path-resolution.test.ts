@@ -13,6 +13,7 @@ import {
 } from '../../../wiki/page-factory/path-resolution';
 import type { LLMWikiSettings } from '../../../types';
 import { mockExistingWikiPages } from '../../__support__/engine-context';
+import { getExistingWikiPages } from '../../../wiki/lint/get-existing-pages';
 import type { WikiPageRef } from '../../../types';
 
 // Mock app is required because getExistingWikiPages accepts `ctx.app`. We
@@ -505,6 +506,30 @@ describe('resolvePagePath — a cross-folder match re-decides the classification
     expect(marked).toContain('type_conflict: entity');
     // The question stays open for the run after the twin is healed.
     expect(marked).not.toContain('type_confirmed');
+  });
+
+  // Review of PR #2, round 9, item 2: the move stays inside the page's own
+  // wiki folder, so a page of the same type and name in another wiki folder
+  // occupies the address too — moving would make the twin.
+  it('marks the conflict instead of moving when another wiki folder holds the address', async () => {
+    const { ctx, renamed } = makeMovableCtx({
+      files: {
+        'topics/music/concepts/Stress.md': '---\ntype: concept\naliases:\n  - Psychischer Stress\n---\n\nbody',
+        'wiki/entities/Stress.md': '---\ntype: entity\n---\n\nthe twin',
+      },
+      indexed: ['topics/music/concepts/Stress.md', 'wiki/entities/Stress.md'],
+      reply: { match: true, path: 'topics/music/concepts/Stress.md', classification: 'entity' },
+    });
+    (ctx as { getWikiRoots?: unknown }).getWikiRoots = () => [
+      { path: 'wiki', home: true, description: '' },
+      { path: 'topics/music', home: false, description: '' },
+    ];
+    ctx.getExistingWikiPages = () => getExistingWikiPages(ctx.app as never, 'wiki', ['wiki', 'topics/music']);
+    const result = await resolvePagePath(ctx, 'Psychischer Stress', 'entity', 'desc');
+    expect(renamed).toEqual([]);
+    expect(result.path).toBe('topics/music/concepts/Stress.md');
+    expect(ctx.written.get('topics/music/concepts/Stress.md')).toContain('type_conflict: entity');
+    expect(ctx.written.has('topics/music/entities/Stress.md')).toBe(false);
   });
 
   it('reports the move even when the frontmatter write throws afterwards', async () => {

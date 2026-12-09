@@ -33,7 +33,7 @@ import { resolveModelForTask } from '../../core/model-resolver';
 import { appendAliases, aliasClaimsFromPages, type AliasesContext } from './aliases';
 import { parseFrontmatter } from '../../core/frontmatter';
 import { PathResolutionLLMSchema, PathResolutionWithFolderLLMSchema } from '../../llm-sdk/output-schemas';
-import { getWikiRoots, normalizeFolderPath, type WikiRoot, type WikiRootsApp } from '../../core/wiki-roots';
+import { getWikiRoots, normalizeFolderPath, rootOf, type WikiRoot, type WikiRootsApp } from '../../core/wiki-roots';
 import { callLlm, type LlmCallArgs, type LlmMessageArgs } from '../../core/llm-dispatch';
 import type { PageMove, WikiPageRef } from '../../types';
 
@@ -275,6 +275,18 @@ async function existingInOtherRoots(
   return found;
 }
 
+/** True when another wiki folder already holds `path`'s `entities|concepts/<slug>`:
+ *  a move to `path` would make the same page name in two folders. */
+async function heldInAnotherRoot(ctx: PathResolutionContext, roots: readonly WikiRoot[], path: string): Promise<boolean> {
+  const own = rootOf(path, roots.map(r => r.path));
+  if (own === null) return false;
+  const rel = path.slice(own.length + 1);
+  for (const root of roots) {
+    if (root.path !== own && (await ctx.tryReadFile(`${root.path}/${rel}`)) !== null) return true;
+  }
+  return false;
+}
+
 /** Where a new page goes before the model is asked, and how a fallback to
  *  that place is reported. */
 interface FilingPlan {
@@ -391,7 +403,7 @@ async function settleMatch(
   // before the alias append, which must target the final address.
   let finalPath = normalizedPath;
   if (crossFolder) {
-    finalPath = await applyClassificationDecision(ctx, normalizedPath, result.classification);
+    finalPath = await applyClassificationDecision(ctx, normalizedPath, result.classification, roots);
   }
   // Append the new name as an alias to the existing page to prevent future
   // duplicates — through the same cross-page gate as the deterministic
@@ -789,6 +801,7 @@ async function applyClassificationDecision(
   ctx: PathResolutionContext,
   pagePath: string,
   classification: string | undefined,
+  roots: readonly WikiRoot[],
 ): Promise<string> {
   const content = await ctx.tryReadFile(pagePath);
   if (!content) return pagePath;
@@ -810,7 +823,7 @@ async function applyClassificationDecision(
   }
 
   const newPath = pagePath.replace(`/${currentFolder}/`, `/${decidedFolder}/`);
-  if ((await ctx.tryReadFile(newPath)) !== null) {
+  if ((await ctx.tryReadFile(newPath)) !== null || await heldInAnotherRoot(ctx, roots, newPath)) {
     console.debug(
       `Entity resolution: "${pagePath}" is classified as ${classification} but ${newPath} already exists — marking the conflict, leaving both for a merge pass`,
     );
