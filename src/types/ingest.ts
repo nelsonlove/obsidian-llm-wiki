@@ -280,6 +280,13 @@ export interface IngestOptions {
   batchCtx?: BatchRequirementsContext;
   /** Interactive (explicit single-file) ingest — prompt the user on a duplicate. */
   interactive?: boolean;
+  /**
+   * Started by the user (a folder ingest, the multi-file picker and its
+   * queue), though not a single file: "ask me" filing may ask. Duplicates
+   * still skip without a prompt, as for any batch. The watcher and
+   * auto-maintain leave it off. `interactive` implies it.
+   */
+  userStarted?: boolean;
   /** Bypass the uniqueness check (the user confirmed re-ingest). */
   forceReingest?: boolean;
   /**

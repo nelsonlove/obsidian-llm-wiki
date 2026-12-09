@@ -2217,7 +2217,7 @@ export class WikiEngine {
     this.ctx.granularity = resolveGranularity(this.settings, ingestModeOf(opts?.batchCtx));
     // The filing step's run state: wiki folders computed once, fresh claims.
     this.filingRun = { ...createFilingRunState(), roots: getWikiRoots(this.app, this.settings) };
-    this.runInteractive = opts?.interactive === true;
+    this.runInteractive = opts?.interactive === true || opts?.userStarted === true;
 
     // Setup cancellation support
     // v1.25.0 PR3 follow-up #7 (Bug C): AbortController / onIngestionStart

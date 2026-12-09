@@ -263,7 +263,9 @@ export const ingestCommands = {
         }
         this.batchProgress = { current: i + 1, total: ingestCount };
         this.showProgressFor(ProgressScope.IngestManual, `[${i + 1}/${ingestCount}] ${file.basename}`);
-        await this.wikiEngine.ingestSource(file, { batchCtx });
+        // User-started (folder, picker, queue): "ask me" filing may ask, but a
+        // duplicate still skips without a prompt (`interactive` stays off).
+        await this.wikiEngine.ingestSource(file, { batchCtx, userStarted: true });
         if (this.wikiEngine.wasCancelled) {
           if (jobId) {
             this.ingestQueue.complete(jobId, false, 'Cancelled by user');
