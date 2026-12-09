@@ -103,7 +103,7 @@ export interface EngineContext {
   getFilingRun?: () => {
     roots?: Array<{ path: string; home: boolean; description: string; rowId?: string; rowIndex?: number }>;
     claims: Map<string, Promise<string | null>>;
-    sourceFolders: Map<string, string | null>;
+    sourceFolders: Map<string, Promise<string | null>>;
   } | undefined;
   /** The wiki folders as the engine caches them between runs. */
   getWikiRoots?: () => Array<{ path: string; home: boolean; description: string; rowId?: string; rowIndex?: number }>;

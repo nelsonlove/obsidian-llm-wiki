@@ -137,8 +137,9 @@ export interface FilingRunState {
   /** The name each claim was first made for, so another spelling reusing
    *  the claim is added to the page as an alias. */
   claimNames?: Map<string, string>;
-  /** The `wiki-folder:` answer per source note, read once. */
-  sourceFolders: Map<string, string | null>;
+  /** The `wiki-folder:` read per source note, read once: the promise is
+   *  stored before it settles, so parallel pages share it. */
+  sourceFolders: Map<string, Promise<string | null>>;
 }
 
 export function createFilingRunState(): FilingRunState {
@@ -180,25 +181,28 @@ async function readFrontmatterFolder(
 ): Promise<string | null> {
   // Only a markdown note carries frontmatter; a PDF or an image is not read.
   if (!sourcePath || !sourcePath.toLowerCase().endsWith('.md')) return null;
+  // The read in flight goes in the run's cache before the await, so pages
+  // resolved in parallel share one read, and only the first reports.
   const cache = ctx.getFilingRun?.()?.sourceFolders;
-  const cached = cache?.has(sourcePath) === true;
-  let raw: string | null;
-  if (cached) {
-    raw = cache.get(sourcePath) ?? null;
-  } else {
-    const content = await ctx.tryReadFile(sourcePath);
-    const value: unknown = content ? parseFrontmatter(content)?.['wiki-folder'] : undefined;
-    raw = typeof value === 'string' ? value : null;
-    cache?.set(sourcePath, raw);
-  }
+  const cached = cache?.get(sourcePath);
+  const pending = cached ?? readWikiFolderValue(ctx, sourcePath);
+  if (cached === undefined) cache?.set(sourcePath, pending);
+  const raw = await pending;
   if (raw === null) return null;
   const wanted = normalizeFolderPath(raw);
   const found = roots.find(r => normalizeFolderPath(r.path) === wanted)?.path ?? null;
   // A value naming no wiki folder is ignored (the model files the page), and
   // the log says so with the value, so a typo in the note can be found. Once
   // per source: a cached value was reported when it was read.
-  if (found === null && !cached) ctx.onIgnoredWikiFolder?.({ source: sourcePath, value: raw });
+  if (found === null && cached === undefined) ctx.onIgnoredWikiFolder?.({ source: sourcePath, value: raw });
   return found;
+}
+
+/** The raw `wiki-folder:` string of a source note, or null. */
+async function readWikiFolderValue(ctx: PathResolutionContext, sourcePath: string): Promise<string | null> {
+  const content = await ctx.tryReadFile(sourcePath);
+  const value: unknown = content ? parseFrontmatter(content)?.['wiki-folder'] : undefined;
+  return typeof value === 'string' ? value : null;
 }
 
 /** The folder block for the dedup prompt: each folder's path and description,

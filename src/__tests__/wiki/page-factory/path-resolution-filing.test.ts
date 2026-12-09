@@ -527,6 +527,22 @@ describe('`wiki-folder:` is read once per source (review of PR #2, finding 10)',
     expect(reads.filter(p => p === 'notes/dinner.md')).toHaveLength(1);
   });
 
+  // Review of PR #2, round 5, finding 2: pages resolved in parallel share
+  // one read, and a bad value is reported once.
+  it('pages resolved in parallel read the source once and report a bad value once', async () => {
+    const { ctx, reads, ignoredFolders } = makeCtx({
+      rows: [musicRow, foodRow],
+      pages: [somePage],
+      run: createFilingRunState(),
+      files: { 'notes/dinner.md': '---\nwiki-folder: nowhere\n---\nBody' },
+      reply: '{"match": false, "path": null, "folder": "topics/food"}',
+    });
+    await Promise.all(['Saxophone', 'Trumpet', 'Tuba'].map(n =>
+      resolvePagePath(ctx, n, 'entity', 'x', undefined, { sourcePath: 'notes/dinner.md' })));
+    expect(reads.filter(p => p === 'notes/dinner.md')).toHaveLength(1);
+    expect(ignoredFolders).toEqual([{ source: 'notes/dinner.md', value: 'nowhere' }]);
+  });
+
   it('a source that is not a markdown note is not read for `wiki-folder:`', async () => {
     const { ctx, reads } = makeCtx({
       rows: [musicRow],
