@@ -22,14 +22,52 @@
 import { AbstractInputSuggest, App, Setting, TFolder } from 'obsidian';
 import type { LLMWikiSettingTab } from '../settings';
 import type { WikiFolderRow } from '../../types';
+import type { TEXTS } from '../../texts';
 import {
   claimingRow,
   listVaultFolders,
   rowMatchPreview,
+  type RootRefusal,
+  type RowClaim,
 } from '../../core/wiki-roots';
 
 /** How many matched folders are listed under a row. */
 const PREVIEW_SAMPLE = 3;
+
+type GetText = (key: keyof typeof TEXTS.en) => string;
+
+const REASON_KEYS: Record<RootRefusal, keyof typeof TEXTS.en> = {
+  config: 'wikiFoldersReasonConfig',
+  reserved: 'wikiFoldersReasonReserved',
+  home: 'wikiFoldersReasonHome',
+  nested: 'wikiFoldersReasonNested',
+};
+
+/** The row status line for folders a row matched but could not add: the
+ *  first one with its reason, and how many more. Empty when there are none. */
+export function refusedStatusText(getText: GetText, refused: ReadonlyArray<{ path: string; reason: RootRefusal }>): string {
+  const [first] = refused;
+  if (!first) return '';
+  const more = refused.length > 1 ? ` (+${refused.length - 1})` : '';
+  return getText('wikiFoldersRefused')
+    .replace('{path}', first.path)
+    .replace('{reason}', getText(REASON_KEYS[first.reason])) + more;
+}
+
+/** What the "test a folder" box says for a claim. Rows are numbered from 2:
+ *  the home folder is the first wiki folder. */
+export function claimText(getText: GetText, claim: RowClaim): string {
+  switch (claim.kind) {
+    case 'home': return getText('wikiFoldersTestHome');
+    case 'row': return getText('wikiFoldersTestRow').replace('{n}', String(claim.index + 2));
+    case 'reserved': return getText('wikiFoldersTestReserved');
+    case 'refused':
+      return getText('wikiFoldersTestRefused')
+        .replace('{n}', String(claim.index + 2))
+        .replace('{reason}', getText(REASON_KEYS[claim.reason]));
+    default: return getText('wikiFoldersTestNone');
+  }
+}
 
 /**
  * Attach a folder picker to a "folder" row's input. It suggests only while
@@ -132,15 +170,16 @@ function drawWikiFoldersBlock(tab: LLMWikiSettingTab, containerEl: HTMLElement):
         if (!preview.ok) {
           statusEl.addClass('llm-wiki-folder-row-error');
           statusEl.setText(tab.getText('wikiFoldersInvalid').replace('{error}', preview.error));
-        } else if (preview.count === 0) {
-          statusEl.setText(tab.getText('wikiFoldersMatchNone'));
         } else {
           const more = preview.count > preview.sample.length ? ', …' : '';
-          statusEl.setText(
-            tab.getText('wikiFoldersMatchCount')
+          const matched = preview.count === 0
+            ? tab.getText('wikiFoldersMatchNone')
+            : tab.getText('wikiFoldersMatchCount')
               .replace('{count}', String(preview.count))
-              .replace('{sample}', preview.sample.join(', ') + more),
-          );
+              .replace('{sample}', preview.sample.join(', ') + more);
+          // Why a matched folder is not a wiki folder, when one is not.
+          const refused = refusedStatusText(key => tab.getText(key), preview.refused);
+          statusEl.setText(refused ? `${matched}. ${refused}` : matched);
         }
       };
       statusUpdaters.push(updateStatus);
@@ -232,9 +271,6 @@ function renderTestFolder(
     .onChange(value => {
       if (value.trim().length === 0) { testResultEl.setText(''); return; }
       const claim = claimingRow(tempSettings.wikiFolder, rows(), value, listVaultFolders(tab.app), tab.app.vault.configDir);
-      if (claim.kind === 'home') testResultEl.setText(tab.getText('wikiFoldersTestHome'));
-      else if (claim.kind === 'row') testResultEl.setText(tab.getText('wikiFoldersTestRow').replace('{n}', String(claim.index + 2)));
-      else if (claim.kind === 'reserved') testResultEl.setText(tab.getText('wikiFoldersTestReserved'));
-      else testResultEl.setText(tab.getText('wikiFoldersTestNone'));
+      testResultEl.setText(claimText(key => tab.getText(key), claim));
     }));
 }

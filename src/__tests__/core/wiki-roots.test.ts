@@ -244,11 +244,38 @@ describe('claimingRow (the "test a folder" box)', () => {
     // Row 1's folder holds row 0's root, so computeWikiRoots drops it.
     expect(claimingRow('wiki', nested, 'topics/music/jazz', folders)).toEqual({ kind: 'row', index: 0 });
     expect(claimingRow('wiki', nested, 'topics/music/jazz/entities', folders)).toEqual({ kind: 'row', index: 0 });
-    expect(claimingRow('wiki', nested, 'topics/music', folders)).toEqual({ kind: 'none' });
+    // Review of PR #2, round 4, finding 4: the box says why row 1 is refused.
+    expect(claimingRow('wiki', nested, 'topics/music', folders)).toEqual({ kind: 'refused', index: 1, reason: 'nested' });
   });
 
-  it('the config folder is never claimed', () => {
-    expect(claimingRow('wiki', [row('glob', '*')], '.obsidian', ['.obsidian'], '.obsidian')).toEqual({ kind: 'none' });
+  it('the config folder is never claimed, and the box says why', () => {
+    expect(claimingRow('wiki', [row('glob', '*')], '.obsidian', ['.obsidian'], '.obsidian'))
+      .toEqual({ kind: 'refused', index: 0, reason: 'config' });
+  });
+
+  it('a row that names a parent of the home folder is refused for that', () => {
+    expect(claimingRow('notes/wiki', [row('folder', 'notes')], 'notes')).toEqual({ kind: 'refused', index: 0, reason: 'home' });
+  });
+});
+
+describe('computeWikiRoots refusals (review of PR #2, round 4, finding 4)', () => {
+  it('tells the caller each candidate it refuses, with the reason', () => {
+    const refused: Array<{ path: string; rowIndex: number; reason: string }> = [];
+    computeWikiRoots(
+      'notes/wiki', '',
+      [row('folder', 'topics/music'), row('glob', '**')],
+      ['.obsidian', 'notes', 'notes/wiki', 'topics', 'topics/music', 'topics/music/jazz', 'x', 'x/sources'],
+      '.obsidian',
+      (path, rowIndex, reason) => { refused.push({ path, rowIndex, reason }); },
+    );
+    expect(refused).toEqual([
+      { path: '.obsidian', rowIndex: 1, reason: 'config' },
+      { path: 'notes', rowIndex: 1, reason: 'home' },
+      { path: 'notes/wiki', rowIndex: 1, reason: 'home' },
+      { path: 'topics', rowIndex: 1, reason: 'nested' },
+      { path: 'topics/music/jazz', rowIndex: 1, reason: 'nested' },
+      { path: 'x/sources', rowIndex: 1, reason: 'reserved' },
+    ]);
   });
 });
 
@@ -256,7 +283,13 @@ describe('rowMatchPreview', () => {
   it('counts the folders one row adds and lists the first few', () => {
     const folders = ['topics', 'topics/a', 'topics/b', 'topics/c', 'topics/d', 'wiki'];
     const p = rowMatchPreview('wiki', [row('glob', 'topics/*')], 0, folders, 3);
-    expect(p).toEqual({ ok: true, count: 4, sample: ['topics/a', 'topics/b', 'topics/c'] });
+    expect(p).toEqual({ ok: true, count: 4, sample: ['topics/a', 'topics/b', 'topics/c'], refused: [] });
+  });
+  // Review of PR #2, round 4, finding 4: the row status says why a match is
+  // not a wiki folder.
+  it('lists the folders the row matched but could not add, with the reason', () => {
+    const p = rowMatchPreview('notes/wiki', [row('folder', 'notes')], 0, ['notes', 'notes/wiki']);
+    expect(p).toEqual({ ok: true, count: 0, sample: [], refused: [{ path: 'notes', reason: 'home' }] });
   });
   it('reports the error of an invalid row', () => {
     const p = rowMatchPreview('wiki', [row('regex', '[')], 0, ['a']);
@@ -264,7 +297,7 @@ describe('rowMatchPreview', () => {
   });
   it('does not count folders an earlier row already took', () => {
     const p = rowMatchPreview('wiki', [row('folder', 'topics/a'), row('glob', 'topics/*')], 1, ['topics/a', 'topics/b']);
-    expect(p).toEqual({ ok: true, count: 1, sample: ['topics/b'] });
+    expect(p).toEqual({ ok: true, count: 1, sample: ['topics/b'], refused: [] });
   });
 });
 

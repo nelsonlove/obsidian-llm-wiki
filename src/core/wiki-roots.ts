@@ -130,7 +130,16 @@ function hasReservedSegment(path: string): boolean {
 }
 
 /**
+ * Why a folder a row matched is not a wiki folder: it is in the config
+ * folder, it has a reserved segment, it is the home folder, inside it or a
+ * parent of it, or it is inside another wiki folder or holds one.
+ */
+export type RootRefusal = 'config' | 'reserved' | 'home' | 'nested';
+
+/**
  * The roots, home first. Pure: `allFolders` is the vault's folder list.
+ * `onRefused` is told each folder a row matched but could not add, and why;
+ * a folder that is already a wiki folder by an earlier row is not refused.
  */
 export function computeWikiRoots(
   homeFolder: string,
@@ -138,6 +147,7 @@ export function computeWikiRoots(
   rows: readonly WikiFolderRow[] | undefined,
   allFolders: readonly string[],
   configDir?: string,
+  onRefused?: (path: string, rowIndex: number, reason: RootRefusal) => void,
 ): WikiRoot[] {
   const home = normalizeFolderPath(homeFolder);
   const roots: WikiRoot[] = [{ path: home, home: true, description: homeDescription ?? '' }];
@@ -146,14 +156,23 @@ export function computeWikiRoots(
   const config = configDir ? normalizeFolderPath(configDir) : '';
   const folders = [...new Set(allFolders.map(normalizeFolderPath).filter(p => p.length > 0))].sort();
 
+  const refusalOf = (path: string): RootRefusal | null => {
+    if (config && isAtOrUnder(path, config)) return 'config';
+    if (hasReservedSegment(path)) return 'reserved';
+    // Home: nothing inside it, none of its parents.
+    if (home.length > 0 && (isAtOrUnder(path, home) || isAtOrUnder(home, path))) return 'home';
+    // Other roots: no nesting either way.
+    if (roots.some(r => !r.home && (isAtOrUnder(path, r.path) || isAtOrUnder(r.path, path)))) return 'nested';
+    return null;
+  };
+
   const accept = (path: string, row: WikiFolderRow, rowIndex: number): void => {
     if (path.length === 0) return;
-    if (config && isAtOrUnder(path, config)) return;
-    if (hasReservedSegment(path)) return;
-    // Home: nothing inside it, none of its parents.
-    if (home.length > 0 && (isAtOrUnder(path, home) || isAtOrUnder(home, path))) return;
-    // Other roots: no nesting either way.
-    if (roots.some(r => !r.home && (isAtOrUnder(path, r.path) || isAtOrUnder(r.path, path)))) return;
+    const refusal = refusalOf(path);
+    if (refusal !== null) {
+      if (!roots.some(r => !r.home && r.path === path)) onRefused?.(path, rowIndex, refusal);
+      return;
+    }
     roots.push({
       path,
       home: false,
@@ -359,6 +378,9 @@ export type RowClaim =
   | { kind: 'home' }
   | { kind: 'row'; index: number }
   | { kind: 'reserved' }
+  /** A row matches the path (or a parent of it), but that folder is not
+   *  added as a wiki folder; `reason` says why. */
+  | { kind: 'refused'; index: number; reason: Exclude<RootRefusal, 'reserved'> }
   | { kind: 'none' };
 
 /**
@@ -379,15 +401,20 @@ export function claimingRow(
   if (path.length === 0) return { kind: 'none' };
   const parts = path.split('/');
   const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
-  const roots = computeWikiRoots(homeFolder, '', rows, [...allFolders, ...prefixes], configDir);
+  const refusals: Array<{ path: string; index: number; reason: RootRefusal }> = [];
+  const roots = computeWikiRoots(homeFolder, '', rows, [...allFolders, ...prefixes], configDir,
+    (p, index, reason) => { refusals.push({ path: p, index, reason }); });
   const root = roots.find(r => r.path.length > 0 && isAtOrUnder(path, r.path));
   if (root?.home) return { kind: 'home' };
   if (root && root.rowIndex !== undefined) return { kind: 'row', index: root.rowIndex };
-  return hasReservedSegment(path) ? { kind: 'reserved' } : { kind: 'none' };
+  if (hasReservedSegment(path)) return { kind: 'reserved' };
+  const refused = refusals.find(r => isAtOrUnder(path, r.path) && r.reason !== 'reserved');
+  if (refused && refused.reason !== 'reserved') return { kind: 'refused', index: refused.index, reason: refused.reason };
+  return { kind: 'none' };
 }
 
 export type RowMatchPreview =
-  | { ok: true; count: number; sample: string[] }
+  | { ok: true; count: number; sample: string[]; refused: Array<{ path: string; reason: RootRefusal }> }
   | { ok: false; error: string };
 
 /** The roots one row adds, as a count and the first few paths. */
@@ -403,8 +430,11 @@ export function rowMatchPreview(
   if (!row) return { ok: false, error: 'no row' };
   const compiled = compileWikiFolderRow(row);
   if (!compiled.ok) return { ok: false, error: compiled.error };
-  const roots = computeWikiRoots(homeFolder, '', rows, allFolders, configDir)
+  const refused: Array<{ path: string; reason: RootRefusal }> = [];
+  const roots = computeWikiRoots(homeFolder, '', rows, allFolders, configDir, (path, rowIndex, reason) => {
+    if (rowIndex === index) refused.push({ path, reason });
+  })
     .filter(r => r.rowIndex === index)
     .map(r => r.path);
-  return { ok: true, count: roots.length, sample: roots.slice(0, limit) };
+  return { ok: true, count: roots.length, sample: roots.slice(0, limit), refused };
 }

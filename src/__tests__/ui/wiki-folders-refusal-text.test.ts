@@ -1,0 +1,44 @@
+// Review of PR #2, round 4, finding 4: the row status and the "test a
+// folder" box say why a matched folder is not a wiki folder.
+
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('obsidian', () => ({
+  AbstractInputSuggest: class {},
+  App: class {},
+  Setting: class {},
+  TFolder: class {},
+}));
+
+import { refusedStatusText, claimText } from '../../ui/settings-sections/wiki-folders-section';
+import { TEXTS } from '../../texts';
+
+const getText = (key: keyof typeof TEXTS.en): string => String(TEXTS.en[key]);
+
+describe('wiki folders: refusal text', () => {
+  it('the row status names the first refused folder and the reason', () => {
+    expect(refusedStatusText(getText, [{ path: 'notes', reason: 'home' }]))
+      .toBe('notes is not added: it is the home wiki folder, inside it, or a parent of it');
+  });
+
+  it('the row status counts the other refused folders', () => {
+    expect(refusedStatusText(getText, [
+      { path: '.obsidian', reason: 'config' },
+      { path: 'x/sources', reason: 'reserved' },
+      { path: 'topics', reason: 'nested' },
+    ])).toBe('.obsidian is not added: it is in the Obsidian config folder (+2)');
+  });
+
+  it('no refused folder, no text', () => {
+    expect(refusedStatusText(getText, [])).toBe('');
+  });
+
+  it('the test box names the row and the reason', () => {
+    expect(claimText(getText, { kind: 'refused', index: 1, reason: 'nested' }))
+      .toBe('Row 3 matches this folder, but it is not added: it is inside another wiki folder, or holds one');
+    expect(claimText(getText, { kind: 'home' })).toBe(TEXTS.en.wikiFoldersTestHome);
+    expect(claimText(getText, { kind: 'row', index: 0 })).toBe('Claimed by row 2');
+    expect(claimText(getText, { kind: 'reserved' })).toBe(TEXTS.en.wikiFoldersTestReserved);
+    expect(claimText(getText, { kind: 'none' })).toBe(TEXTS.en.wikiFoldersTestNone);
+  });
+});
