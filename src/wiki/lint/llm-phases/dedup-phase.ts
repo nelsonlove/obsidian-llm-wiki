@@ -663,6 +663,9 @@ async function runDedupChunks(
   }
   retryState.softThrottleDetected = false;
 
+    // A pair may hold a page in another wiki folder (`core/wiki-roots.ts`);
+    // the folders are computed once per chunk, not twice per pair.
+    const wikiRoots = getWikiRootPaths(ctx.app, ctx.settings);
     for (let resultIdx = 0; resultIdx < results.length; resultIdx++) {
       const result = results[resultIdx];
       // v1.24.0: capture the real batch number via the closure. `batchNum`
@@ -680,9 +683,8 @@ async function runDedupChunks(
                typeof d.source === 'string' && d.source.length > 0 &&
                typeof d.reason === 'string'
         ).map(d => ({
-          // A pair may hold a page in another wiki folder (`core/wiki-roots.ts`).
-          target: normalizeLLMPath(d.target, ctx.settings.wikiFolder, getWikiRootPaths(ctx.app, ctx.settings)),
-          source: normalizeLLMPath(d.source, ctx.settings.wikiFolder, getWikiRootPaths(ctx.app, ctx.settings)),
+          target: normalizeLLMPath(d.target, ctx.settings.wikiFolder, wikiRoots),
+          source: normalizeLLMPath(d.source, ctx.settings.wikiFolder, wikiRoots),
           reason: d.reason,
         }))
         // Issue #826: the filter above runs BEFORE `normalizeLLMPath`, so it
