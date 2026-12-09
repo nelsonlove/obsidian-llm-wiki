@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scanQuoteGrounding, ScannerPage } from '../../../wiki/lint/scanners';
+import { scanQuoteGrounding, collectCitedRawNoteTargets, ScannerPage } from '../../../wiki/lint/scanners';
 
 function makePage(path: string, content: string): ScannerPage {
   return { path, content, basename: path.split('/').pop() || '' };
@@ -177,5 +177,26 @@ describe('scanQuoteGrounding', () => {
       'notes/source.md': `# Source\n\npresent`,
     });
     expect(scanQuoteGrounding(pages, sources, 'wiki')).toEqual([]);
+  });
+});
+
+// Review of PR #2, round 3, finding 3: pages in another wiki folder's
+// entities/ and concepts/ are checked too; a note of the user's there is not.
+describe('quote grounding — other wiki folders', () => {
+  const other = ['topics/music/entities', 'topics/music/concepts'];
+  const pages = makePageMap({
+    'topics/music/entities/Bass.md': `# Bass\n\n## Mentions in Source\n- "made up line" — [[notes/gig]]`,
+    'topics/music/rehearsal notes.md': `# Notes\n\n## Mentions in Source\n- "also made up" — [[notes/gig]]`,
+  });
+  const sources = makeSourceMap({ 'notes/gig.md': '# Gig\n\nreal words' });
+
+  it('scanQuoteGrounding flags a page in another wiki folder, not a user note', () => {
+    const result = scanQuoteGrounding(pages, sources, 'wiki', 'Mentions in Source', other);
+    expect(result.map(r => r.pagePath)).toEqual(['topics/music/entities/Bass.md']);
+  });
+
+  it('collectCitedRawNoteTargets reads citations from those pages', () => {
+    const only = makePageMap({ 'topics/music/entities/Bass.md': `# Bass\n\n## Mentions in Source\n- "x" — [[notes/gig]]` });
+    expect(collectCitedRawNoteTargets(only, 'wiki', 'Mentions in Source', other)).toEqual(['notes/gig.md']);
   });
 });

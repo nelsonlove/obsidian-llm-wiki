@@ -303,6 +303,13 @@ function extractSourceBody(content: string): string {
  * Returns a sorted list of ungrounded issues. No file IO, no LLM.
  */
 
+/** Whether a path is wiki content: the home folder, or one of the other wiki
+ *  content folders (another wiki folder's entities/ and concepts/). */
+function inWikiContent(wikiFolder: string, otherContentFolders: readonly string[]): (path: string) => boolean {
+  const prefixes = [wikiFolder, ...otherContentFolders].map(f => `${f}/`);
+  return path => prefixes.some(p => path.startsWith(p));
+}
+
 // Shared with collectCitedRawNoteTargets — same line shape the scanner parses.
 const MENTION_LINE_REGEX = /^[-*]\s+"([^"]+)"(?:\s*[—-]\s*\[\[([^\]]+)\]\])?\s*$/gm;
 
@@ -316,10 +323,13 @@ export function collectCitedRawNoteTargets(
   pageMap: Map<string, ScannerPage>,
   wikiFolder: string,
   mentionsLabel: string = 'Mentions in Source',
+  /** The other wiki content folders (`getWikiContentFolders` minus home). */
+  otherContentFolders: readonly string[] = [],
 ): string[] {
   const targets = new Set<string>();
+  const inWiki = inWikiContent(wikiFolder, otherContentFolders);
   for (const [path, page] of pageMap) {
-    if (!path.startsWith(wikiFolder + '/')) continue;
+    if (!inWiki(path)) continue;
     const mentionsBlock = extractMentionsSection(page.content, mentionsLabel);
     if (!mentionsBlock) continue;
     MENTION_LINE_REGEX.lastIndex = 0;
@@ -341,8 +351,11 @@ export function scanQuoteGrounding(
   sourceMap: Map<string, ScannerPage>,
   wikiFolder: string,
   mentionsLabel: string = 'Mentions in Source',
+  /** The other wiki content folders (`getWikiContentFolders` minus home). */
+  otherContentFolders: readonly string[] = [],
 ): QuoteGroundingIssue[] {
   const issues: QuoteGroundingIssue[] = [];
+  const inWiki = inWikiContent(wikiFolder, otherContentFolders);
 
   // E2/E3: pre-build source-body lookup + pre-normalize once for legacy fallback.
   // Avoids re-stripping frontmatter per quote and re-normalizing per source per quote.
@@ -355,7 +368,7 @@ export function scanQuoteGrounding(
   }
 
   for (const [path, page] of pageMap) {
-    if (!path.startsWith(wikiFolder + '/')) continue;
+    if (!inWiki(path)) continue;
 
     const mentionsBlock = extractMentionsSection(page.content, mentionsLabel);
     if (!mentionsBlock) continue;
