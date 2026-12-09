@@ -36,7 +36,7 @@ function setup(opts: { busy?: boolean; files?: Record<string, string>; pages?: s
     tryReadFile: async p => (exists(p) ? fake.read(p) : null),
     writeMergedPage: vi.fn(async (p: string, c: string) => { fake.write(p, c); }),
     deleteFile: vi.fn(async (p: string) => { fake.remove(p); }),
-    generateIndexFromEngine: vi.fn(async () => {}),
+    generateIndexForMerge: vi.fn(async () => {}),
     logLintFix: vi.fn(async () => {}),
     getLLMClient: vi.fn(() => { throw new Error('manual merge must not reach an LLM'); }),
   };
@@ -64,7 +64,7 @@ describe('mergePageInto', () => {
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]].\n');
     expect(engine.deleteFile).toHaveBeenCalledWith(SRC);
     expect(engine.logLintFix).toHaveBeenCalledWith('Manual merge', expect.stringContaining('merged'));
-    expect(engine.generateIndexFromEngine).toHaveBeenCalled();
+    expect(engine.generateIndexForMerge).toHaveBeenCalled();
     expect(engine.getLLMClient).not.toHaveBeenCalled();
     expect(notices).toEqual(['Merged wiki/entities/Beta into wiki/entities/Alpha. Links rewritten: 1.']);
   });
@@ -74,10 +74,11 @@ describe('mergePageInto', () => {
     fake.vault.process = async () => { throw new Error('disk full'); };
     await mergePageInto(host, SRC, ui(true));
     expect(engine.logLintFix).toHaveBeenCalledWith('Manual merge', expect.stringContaining('source-kept'));
-    expect(engine.generateIndexFromEngine).toHaveBeenCalled();
+    expect(engine.generateIndexForMerge).toHaveBeenCalled();
     expect(engine.deleteFile).not.toHaveBeenCalled();
+    // The raw error goes to the console; the notice gives the reason in the user's language (round 9, finding 6).
     expect(notices).toEqual([
-      'Merged into wiki/entities/Alpha, but a later step failed (disk full), so wiki/entities/Beta was kept.',
+      'Merged into wiki/entities/Alpha, but a later step failed (a file could not be written or moved; details are in the developer console), so wiki/entities/Beta was kept.',
     ]);
   });
 
@@ -156,7 +157,7 @@ describe('mergePageInto', () => {
     expect(u.confirm).toHaveBeenCalledWith(expect.objectContaining({ blockedLinks: 1, blockedFiles: ['Notes/Prop.md'] }));
     expect(engine.writeMergedPage).not.toHaveBeenCalled();
     expect(engine.logLintFix).not.toHaveBeenCalled();
-    expect(engine.generateIndexFromEngine).not.toHaveBeenCalled();
+    expect(engine.generateIndexForMerge).not.toHaveBeenCalled();
     expect(notices).toEqual([
       'Not merged: 1 link(s) to wiki/entities/Beta cannot be rewritten safely (Notes/Prop). ' +
       'Change links in properties or canvases by hand, or wait for Obsidian to finish indexing, then merge again. Nothing was changed.',
@@ -208,7 +209,7 @@ describe('mergePageInto', () => {
     const { engine, host, ui } = setup();
     const held: Record<string, boolean> = {};
     engine.logLintFix = vi.fn(async () => { held.log = engine.isMerging(); });
-    engine.generateIndexFromEngine = vi.fn(async () => { held.index = engine.isMerging(); });
+    engine.generateIndexForMerge = vi.fn(async () => { held.index = engine.isMerging(); });
     await mergePageInto(host, SRC, ui(true));
     expect(held).toEqual({ log: true, index: true });
     expect(engine.isMerging()).toBe(false);
@@ -217,11 +218,11 @@ describe('mergePageInto', () => {
   it('reports the merge as done when the log or the index write fails, and still tries the other (round 4, finding 1)', async () => {
     const { fake, engine, host, notices, ui } = setup();
     engine.logLintFix = vi.fn(async () => { throw new Error('log locked'); });
-    engine.generateIndexFromEngine = vi.fn(async () => { throw new Error('index locked'); });
+    engine.generateIndexForMerge = vi.fn(async () => { throw new Error('index locked'); });
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await mergePageInto(host, SRC, ui(true));
     errors.mockRestore();
-    expect(engine.generateIndexFromEngine).toHaveBeenCalled();
+    expect(engine.generateIndexForMerge).toHaveBeenCalled();
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]].\n');
     expect(notices).toEqual(['Merged wiki/entities/Beta into wiki/entities/Alpha. Links rewritten: 1.']);
   });
@@ -255,11 +256,58 @@ describe('mergePageInto', () => {
     expect(priv.pendingFiles.size).toBe(0);
   });
 
-  it('names the error when the source could not be trashed (round 3, finding 9)', async () => {
+  it('says why the source could not be trashed, in the user\'s language, and logs the raw error (round 3 finding 9, round 9 finding 6)', async () => {
     const { engine, host, notices, ui } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     engine.deleteFile = vi.fn(async () => { throw new Error('locked'); });
     await mergePageInto(host, SRC, ui(true));
-    expect(notices).toEqual(['Merged into wiki/entities/Alpha, but wiki/entities/Beta could not be moved to the trash (locked).']);
+    expect(notices).toEqual(['Merged into wiki/entities/Alpha, but wiki/entities/Beta could not be moved to the trash (a file could not be written or moved; details are in the developer console).']);
+    expect(log.mock.calls.flat().map(String).join(' ')).toContain('locked');
+    log.mockRestore();
+  });
+
+  it('gives a page changed after the preview as a reason in the user\'s language (round 9, finding 6)', async () => {
+    const { fake, host, notices, ui } = setup();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const u = ui(true);
+    u.confirm = vi.fn(async () => { fake.write(TGT, '# Alpha\n\nTyped.\n'); return true; });
+    await mergePageInto(host, SRC, u);
+    expect(notices).toEqual(['Merge failed: the page changed after the preview. Run the merge again.']);
+    log.mockRestore();
+  });
+
+  it('saves an open editor of the source or the target before it plans and before it applies (round 9, finding 1)', async () => {
+    const { engine, fake, host, ui } = setup();
+    const saves: string[] = [];
+    const leaf = (path: string, text: string) => ({
+      view: { file: { path }, save: vi.fn(async () => { saves.push(path); fake.write(path, text); }) },
+    });
+    host.app = {
+      ...host.app,
+      workspace: {
+        getLeavesOfType: (type: string) => (type === 'markdown'
+          ? [leaf(SRC, '# Beta\n\nUnsaved text.\n'), leaf('Notes/Other.md', 'x'), { view: { file: { path: TGT } } }]
+          : []),
+      },
+    };
+    await mergePageInto(host, SRC, ui(true));
+    expect(saves).toEqual([SRC, SRC]);
+    expect(engine.writeMergedPage).toHaveBeenCalledWith(TGT, expect.stringContaining('Unsaved text.'), expect.any(String));
+  });
+
+  it('names a block id both pages have as the reason the merge is blocked (round 9, finding 3)', async () => {
+    const { engine, host, notices, ui } = setup({ files: { [SRC]: '# Beta\n\nB. ^dup\n', [TGT]: '# Alpha\n\nA. ^dup\n' } });
+    await mergePageInto(host, SRC, ui(true));
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual([
+      'Not merged: wiki/entities/Beta and wiki/entities/Alpha both have the block ID(s) dup. Change the ID in one of the pages, then merge again. Nothing was changed.',
+    ]);
+  });
+
+  it('regenerates the index through the engine call that keeps the ingest stage (round 9, finding 8)', async () => {
+    const { engine, host, ui } = setup();
+    await mergePageInto(host, SRC, ui(true));
+    expect(engine.generateIndexForMerge).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a page that is not a wiki page', async () => {

@@ -91,6 +91,7 @@ import { LogWriter } from './engine-internals/log-writer';
 import { dedupPages, recordUpdatedPage } from './engine-internals/dedup-pages';
 import { localDateStamp } from '../core/format';
 import { generatePageText } from '../core/generation-ceiling';
+import { MergeError } from './merge-errors';
 
 /**
  * Issue #173 Symptom B: drop exact-string duplicates from a page-path list
@@ -527,6 +528,20 @@ export class WikiEngine {
    */
   async writeMergedPage(path: string, content: string, expected: string): Promise<void> {
     await this.writeFileWithIntent(path, content, { ...FULL_WRITE_INTENT, cancel: 'none' }, expected);
+  }
+
+  /**
+   * Regenerate the index after a manual merge. The regeneration marks its own
+   * stage; an ingest that waits for the merge keeps the stage it had, so a
+   * failure it reports later names its own stage, not the merge's.
+   */
+  async generateIndexForMerge(): Promise<void> {
+    const stage = this.ingestStage;
+    try {
+      await this.generateIndexFromEngine();
+    } finally {
+      this.ingestStage = stage;
+    }
   }
 
   /** The wiki folder the write gate uses, for callers that must agree with it. */
@@ -2733,7 +2748,7 @@ export class WikiEngine {
   private async rawWrite(path: string, content: string, intent: WriteIntent, expected?: string): Promise<string> {
     // Fork (manual merge): with `expected`, the file's text is compared inside
     // the write itself, and a mismatch rejects with nothing written.
-    const changed = (): Error => new Error(`Cannot merge: ${path} changed after the preview. Run the merge again.`);
+    const changed = (): Error => new MergeError('changed', `Cannot merge: ${path} changed after the preview. Run the merge again.`);
     const update = (f: TFile): Promise<string> => this.app.vault.process(f, data => {
       if (expected !== undefined && data !== expected) throw changed();
       return content;

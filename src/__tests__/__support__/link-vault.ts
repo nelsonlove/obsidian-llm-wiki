@@ -56,6 +56,7 @@ export interface FakeLinkVault {
       sections?: FakeSection[];
       headings?: FakeHeading[];
       frontmatterLinks?: FakeFrontmatterLink[];
+      blocks?: Record<string, { id: string }>;
     } | null;
     getFirstLinkpathDest(linkpath: string, sourcePath: string): { path: string } | null;
   };
@@ -100,10 +101,19 @@ function fencedLineRanges(content: string): Array<[number, number]> {
   return ranges;
 }
 
-/** The length of a leading `---` frontmatter block, or 0. */
+/** The length of a leading `---` frontmatter block (empty, or with spaces after a fence), or 0. */
 function frontmatterEnd(content: string): number {
-  const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(content);
+  const m = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(content);
   return m ? m[0].length : 0;
+}
+
+/** Block ids as the cache's `blocks` reports them: keyed by the id in lower case. */
+function scanBlocks(content: string): Record<string, { id: string }> {
+  const out: Record<string, { id: string }> = {};
+  for (const m of content.slice(frontmatterEnd(content)).matchAll(/\s\^([A-Za-z0-9-]+)[ \t]*$/gm)) {
+    out[m[1].toLowerCase()] = { id: m[1] };
+  }
+  return out;
 }
 
 /**
@@ -208,8 +218,8 @@ function scanHeadings(content: string): FakeHeading[] {
   const out: FakeHeading[] = [];
   const lines = content.split('\n').map(l => l.replace(/\r$/, ''));
   let i = 0;
-  if (lines[0] === '---') {
-    const close = lines.indexOf('---', 1);
+  if (lines[0].trimEnd() === '---') {
+    const close = lines.findIndex((l, j) => j > 0 && l.trimEnd() === '---');
     if (close > 0) i = close + 1;
   }
   let fence: { char: string; length: number } | null = null;
@@ -291,7 +301,7 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
         if (!files.has(file.path)) return null;
         const content = cachedText.get(file.path) ?? files.get(file.path);
         if (content === undefined) return null;
-        return { ...scanReferences(content), sections: scanTables(content), headings: scanHeadings(content), frontmatterLinks: scanFrontmatterLinks(content) };
+        return { ...scanReferences(content), sections: scanTables(content), headings: scanHeadings(content), frontmatterLinks: scanFrontmatterLinks(content), blocks: scanBlocks(content) };
       },
       getFirstLinkpathDest: resolve,
     },

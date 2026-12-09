@@ -123,6 +123,20 @@ describe('WikiEngine merge lock', () => {
     expect(h.files.has('wiki/entities/Alpha.md')).toBe(false);
   });
 
+  it('regenerates the index for a merge without changing a waiting ingest\'s stage (round 9, finding 8)', async () => {
+    const h = createWikiEngineHarness();
+    const e = h.engine as unknown as { ingestStage: string | undefined };
+    e.ingestStage = 'entity';
+    await h.engine.generateIndexForMerge();
+    expect(e.ingestStage).toBe('entity');
+  });
+
+  it('refuses a changed page with a merge error that carries a code (round 9, finding 6)', async () => {
+    const P = 'wiki/entities/Alpha.md';
+    const h = createWikiEngineHarness({ files: { [P]: '# Alpha\n\nTyped.\n' } });
+    await expect(h.engine.writeMergedPage(P, '# Merged\n', '# Alpha\n')).rejects.toMatchObject({ code: 'changed' });
+  });
+
   it('tells the file watcher about a write the merge makes outside the write gate (round 3, finding 4)', () => {
     const h = createWikiEngineHarness();
     const seen: string[] = [];

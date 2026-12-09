@@ -47,6 +47,7 @@ import {
   type RetargetVault,
 } from '../core/link-retarget';
 import { canonicalPagePath } from './lint/merge-duplicates';
+import { MergeError, type MergeFailureCode } from './merge-errors';
 
 /** What the merge reads and writes through. No LLM client is part of it. */
 export interface ManualMergeDeps extends RetargetDeps {
@@ -145,6 +146,8 @@ export interface ManualMergePlan {
   blockedLinks: number;
   /** The files that hold those links, where known. */
   blockedFiles: string[];
+  /** Block ids (lower case) that both pages have. Each one counts in `blockedLinks`. */
+  duplicateBlockIds: string[];
   /** The options the link edits were planned with; apply plans again with them. */
   retarget: HeadingRetargetOptions;
   /** The contents the plan was built from; apply refuses when either changed. */
@@ -161,8 +164,10 @@ export interface ManualMergeResult {
   linksRewritten: number;
   /** Links still pointing at the source: stale edits, plus links that appeared after the preview. */
   stale: number;
-  /** A step after the target write threw; the merge stopped there and says why. */
+  /** A step after the target write threw; the merge stopped there and says why (for the console). */
   error?: string;
+  /** The reason as a code, when it is a known one, so the caller can say it in the user's language. */
+  errorCode?: MergeFailureCode;
   /** For `not-merged`: the files that hold the links that blocked it, where known. */
   blockedFiles?: string[];
   /**
@@ -193,12 +198,12 @@ export async function planManualMerge(
 ): Promise<ManualMergePlan> {
   const { sourcePath, targetPath, labels, today } = input;
   if (canonicalPagePath(sourcePath) === canonicalPagePath(targetPath)) {
-    throw new Error(`Cannot merge: source and target are the same page (${targetPath})`);
+    throw new MergeError('same-page', `Cannot merge: source and target are the same page (${targetPath})`);
   }
   const sourceOriginal = await deps.tryReadFile(sourcePath);
   const targetOriginal = await deps.tryReadFile(targetPath);
   if (sourceOriginal === null || targetOriginal === null) {
-    throw new Error(`Cannot merge: source or target page not found (source=${sourcePath}, target=${targetPath})`);
+    throw new MergeError('not-found', `Cannot merge: source or target page not found (source=${sourcePath}, target=${targetPath})`);
   }
 
   const sourceTitle = titleOf(sourcePath);
@@ -212,7 +217,8 @@ export async function planManualMerge(
   // `cachedHeadings`).
   const targetHeads = cachedHeadings(deps, targetPath, targetOriginal);
   const sourceHeads = cachedHeadings(deps, sourcePath, sourceOriginal);
-  const { collision, sectionName, mapSubpath } = planSection(sourceTitle, sourceHeads, targetHeads, relationLabels, key);
+  const { collision, sectionName, mapSubpath } = planSection(
+    sourceTitle, sourceHeads, titleH1Index(sourceOriginal, sourceHeads), targetHeads, relationLabels, key);
 
   // Links inside the two pages, rewritten in memory from the current cache:
   // the target's links to the source, and the source's links to itself,
@@ -300,6 +306,10 @@ export async function planManualMerge(
   if (sourceEdited.stale > 0) blockedFiles.add(sourcePath);
   const outside = await linksOutsideTheCache(deps, sourcePath, targetPath);
   for (const f of outside.files) blockedFiles.add(f);
+  // Two blocks with one id in the merged page: a `#^id` link could reach
+  // either, so the merge is refused until one is renamed.
+  const targetBlocks = blockIdsOf(deps, targetPath);
+  const duplicateBlockIds = [...blockIdsOf(deps, sourcePath)].filter(id => targetBlocks.has(id)).sort();
 
   return {
     sourcePath,
@@ -313,7 +323,8 @@ export async function planManualMerge(
     linkCount: linkEdits.length,
     linkEdits,
     internalStale,
-    blockedLinks: internalStale + other.unhandled + propertyLinks.count + outside.count,
+    blockedLinks: internalStale + other.unhandled + propertyLinks.count + outside.count + duplicateBlockIds.length,
+    duplicateBlockIds,
     blockedFiles: [...blockedFiles].sort(),
     retarget,
     sourceOriginal,
@@ -325,21 +336,25 @@ export async function planManualMerge(
 function planSection(
   sourceTitle: string,
   sourceHeads: readonly HeadingLine[],
+  /** The index in `sourceHeads` of the title H1 the merge drops, or -1. */
+  titleH1: number,
   targetHeads: readonly HeadingLine[],
   relationLabels: ReadonlyMap<string, RelationKind>,
   key: (heading: string) => string
 ): { collision: boolean; sectionName: string; mapSubpath: (subpath: string) => string } {
-  const firstH1 = sourceHeads.findIndex(h => h.alone && h.level === 1);
-  const sourceH1 = firstH1 >= 0 ? sourceHeads[firstH1].text : null;
+  const sourceH1 = titleH1 >= 0 ? sourceHeads[titleH1].text : null;
   const movedHeadings = sourceHeads.filter((h, i) =>
-    i !== firstH1 && !(h.alone && h.level === 2 && relationLabels.has(key(h.text))));
+    i !== titleH1 && !(h.alone && h.level === 2 && relationLabels.has(key(h.text))));
   const nestedSourceHeadings = movedHeadings.map(h => h.text);
 
   // Only the section name itself must be unique: a nested heading that the
   // target also has is reached through a nested anchor (`#Section#Notes`).
+  // A heading that moves in from the source counts too: `#Section` must not
+  // reach it instead of the section.
   const targetKeys = new Set(targetHeads.map(h => key(h.text)));
-  const collision = targetKeys.has(key(sourceTitle));
-  const sectionName = collision ? uniqueMergedName(sourceTitle, targetKeys, key) : sourceTitle;
+  const taken = new Set([...targetKeys, ...nestedSourceHeadings.map(key)]);
+  const collision = taken.has(key(sourceTitle));
+  const sectionName = collision ? uniqueMergedName(sourceTitle, taken, key) : sourceTitle;
 
   const mapSubpath = subpathMapper({
     sourceH1, nestedSourceHeadings, relationLabels, targetKeys, sectionName, flatten: headingsCollapse(movedHeadings), key,
@@ -375,6 +390,27 @@ function subpathMapper(o: {
     }
     return o.targetKeys.has(key(first)) ? `#${o.sectionName}${subpath}` : subpath;
   };
+}
+
+/**
+ * The index in `heads` of the page's title: an H1 standing alone on the
+ * first non-blank line of the body, as `prepareSourceBody` drops it. -1 when
+ * the body starts with anything else.
+ */
+function titleH1Index(content: string, heads: readonly HeadingLine[]): number {
+  const text = toLf(content);
+  const body = splitFrontmatter(text).body;
+  const skipped = lineCount(text.slice(0, text.length - body.length)) - 1;
+  const first = body.split('\n').findIndex(l => l.trim() !== '');
+  if (first < 0) return -1;
+  return heads.findIndex(h => h.alone && h.level === 1 && h.line === first + skipped);
+}
+
+/** A page's block ids, in lower case (Obsidian matches `#^id` without case). */
+function blockIdsOf(deps: ManualMergeDeps, path: string): Set<string> {
+  const file = deps.vault.getMarkdownFiles().find(f => f.path === path);
+  const blocks = file ? deps.metadataCache.getFileCache(file)?.blocks : undefined;
+  return new Set(Object.keys(blocks ?? {}).map(id => id.toLowerCase()));
 }
 
 /** The level a source heading gets under the new section: one deeper, at least H3, at most H6. */
@@ -637,7 +673,7 @@ export async function applyManualMerge(
   const sourceNow = await deps.tryReadFile(plan.sourcePath);
   const targetNow = await deps.tryReadFile(plan.targetPath);
   if (sourceNow !== plan.sourceOriginal || targetNow !== plan.targetOriginal) {
-    throw new Error(
+    throw new MergeError('changed',
       `Cannot merge: ${plan.sourcePath} or ${plan.targetPath} changed after the preview. Run the merge again.`
     );
   }
@@ -662,7 +698,8 @@ export async function applyManualMerge(
   // the source would be kept. Known now, before any write: refuse, rather
   // than write the target and leave the text on both pages. A link that only
   // changed since the preview needs a new preview, not a fix: its own reason.
-  const blocked = plan.internalStale + propertyLinks.count + outside.count + fresh.unhandled;
+  // Both pages are unchanged since the preview (checked above), so their block ids are too.
+  const blocked = plan.internalStale + propertyLinks.count + outside.count + fresh.unhandled + plan.duplicateBlockIds.length;
   const changed = links.unpaired;
   if (blocked + changed > 0) {
     const reason = blocked > 0 ? 'blocked' : 'changed';
@@ -696,7 +733,7 @@ export async function applyManualMerge(
 
   // An edit to the source since the preview is not in the target: keep the page.
   if ((await deps.tryReadFile(plan.sourcePath)) !== plan.sourceOriginal) {
-    return { status: 'source-not-deleted', ...base, error: 'it changed after the preview' };
+    return { status: 'source-not-deleted', ...base, error: `${plan.sourcePath} changed after the preview`, errorCode: 'changed' };
   }
   try {
     await deps.deleteFile(plan.sourcePath);
@@ -706,15 +743,19 @@ export async function applyManualMerge(
   // The delete resolves the path exactly; a read normalises it. Read back, as
   // `mergeDuplicatePages` does, so the result never claims a trash that missed.
   if ((await deps.tryReadFile(plan.sourcePath)) !== null) {
-    return { status: 'source-not-deleted', ...base, error: 'the page is still there after the move to the trash' };
+    return {
+      status: 'source-not-deleted', ...base,
+      error: `${plan.sourcePath} is still there after the move to the trash`, errorCode: 'still-there',
+    };
   }
   return { status: 'merged', ...base };
 }
 
 // ── Helpers (pure) ──────────────────────────────────────────────────
 
+/** The frontmatter block and the body. An empty block (`---` then `---`) and fences with spaces after them count. */
 function splitFrontmatter(content: string): { block: string | null; body: string } {
-  const m = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(content);
+  const m = /^---[ \t]*\n(?:[\s\S]*?\n)?---[ \t]*(?:\n|$)/.exec(content);
   if (!m) return { block: null, body: content };
   return { block: m[0].replace(/\n$/, ''), body: content.slice(m[0].length) };
 }
@@ -812,8 +853,10 @@ interface PreparedSource {
 }
 
 /**
- * Drop the source's first H1, take its relation sections out, and move every
- * other heading down one level (clamped at H6). A later H1 goes to H3, like
+ * Drop the source's title H1 (an H1 on the body's first non-blank line; an
+ * H1 after text is a heading of the page and moves like the others), take
+ * its relation sections out, and move every other heading down one level
+ * (clamped at H6). A later H1 goes to H3, like
  * an H2, so it stays under the new `## Section` instead of ending it. A
  * relation section ends at the next heading of any level, so a sub-heading
  * in it moves with the body and is not read as a list item. `headingAt`
@@ -827,7 +870,6 @@ function prepareSourceBody(
 ): PreparedSource {
   const lines: string[] = [];
   const relations = new Map<RelationKind, string[]>();
-  let droppedH1 = false;
   let inRelation: RelationKind | null = null;
   let relationLines: string[] = [];
   const closeRelation = (): void => {
@@ -839,12 +881,14 @@ function prepareSourceBody(
   };
 
   const all = body.split('\n');
+  // Only an H1 on the body's first line is the page's title, and dropped.
+  const lead = all.findIndex(l => l.trim() !== '');
   for (let i = 0; i < all.length; i++) {
     const h = headingAt.get(i);
     if (h && h.alone) {
       closeRelation();
       const kind = h.level === 2 ? relationLabels.get(key(h.text)) : undefined;
-      if (h.level === 1 && !droppedH1) droppedH1 = true;
+      if (h.level === 1 && i === lead) { /* the title: dropped */ }
       else if (kind) inRelation = kind;
       else lines.push(atLevel(all, i, h, mergedLevel(h.level)) ?? all[i]);
       // A setext heading's underline belongs to the heading.
@@ -1235,7 +1279,13 @@ function unionFrontmatter(
   const aliases = union('aliases', [sourceTitle], norm).filter(a => !excluded.has(norm(a)));
   const sources = union('sources', [], v => v.trim().toLowerCase());
   const tags = union('tags', []);
-  const created = [unquote(t.created), unquote(s.created)].filter((d): d is string => !!d).sort()[0];
+  // The earlier date, compared only when both are ISO dates; otherwise the target's value stands.
+  const tCreated = unquote(t.created) || undefined;
+  const sCreated = unquote(s.created) || undefined;
+  const isoDate = (d: string): boolean => /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(d);
+  const created = tCreated && sCreated
+    ? (isoDate(tCreated) && isoDate(sCreated) && sCreated < tCreated ? sCreated : tCreated)
+    : tCreated ?? sCreated;
 
   let type = unquote(s.type);
   if (tGroups.has('type')) {

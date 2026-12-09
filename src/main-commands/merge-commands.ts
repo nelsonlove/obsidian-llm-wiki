@@ -18,6 +18,7 @@ import {
   type ManualMergePlan,
   type ManualMergeResult,
 } from '../wiki/manual-merge';
+import { MergeError, type MergeFailureCode } from '../wiki/merge-errors';
 import { WikiPageSuggestModal, MergePreviewModal } from '../ui/modals/merge-modals';
 import type { LLMWikiSettings, WikiPageRef } from '../types';
 
@@ -41,14 +42,18 @@ export interface MergeEngine {
   /** The full write gate, but not stopped by an ingest's cancel. */
   writeMergedPage(path: string, content: string, expected: string): Promise<void>;
   deleteFile(path: string): Promise<void>;
-  generateIndexFromEngine(): Promise<void>;
+  /** Regenerate the index, keeping the stage a waiting ingest reports. */
+  generateIndexForMerge(): Promise<void>;
   logLintFix(operation: string, details: string): Promise<void>;
 }
 
 export interface MergeHost {
   settings: LLMWikiSettings;
   wikiEngine: MergeEngine;
-  app: Pick<ManualMergeDeps, 'vault' | 'metadataCache'>;
+  app: Pick<ManualMergeDeps, 'vault' | 'metadataCache'> & {
+    /** Open editors; their unsaved text is saved before the merge reads a page. */
+    workspace?: { getLeavesOfType(type: string): Array<{ view: unknown }> };
+  };
 }
 
 export interface MergeUi {
@@ -74,6 +79,50 @@ export function blockedText(lang: string, source: string, count: number, files: 
   });
 }
 
+/** Why this plan cannot run: a block id both pages have, or else the links that block it. */
+function planBlockedText(lang: string, plan: ManualMergePlan, count: number, files: readonly string[]): string {
+  if (plan.duplicateBlockIds.length > 0) {
+    return fill(getText(lang, 'mergeBlockIdClash'), {
+      source: shortName(plan.sourcePath),
+      target: shortName(plan.targetPath),
+      ids: plan.duplicateBlockIds.join(', '),
+    });
+  }
+  return blockedText(lang, plan.sourcePath, count, files);
+}
+
+/**
+ * The reason a merge step failed, in the user's language. The raw error goes
+ * to the developer console only: it can be long, and it is in English.
+ */
+function reasonText(lang: string, code: MergeFailureCode | undefined, raw: unknown): string {
+  console.error('Manual merge:', raw);
+  const keys = {
+    'changed': 'mergeReasonChanged',
+    'still-there': 'mergeReasonStillThere',
+    'same-page': 'mergeReasonSamePage',
+    'not-found': 'mergeReasonNotFound',
+  } as const satisfies Record<MergeFailureCode, string>;
+  return getText(lang, code ? keys[code] : 'mergeReasonOther');
+}
+
+/**
+ * Save every open editor that shows one of `paths`, so the merge reads what
+ * the user sees. A view without `save`, or a save that throws, is skipped:
+ * the merge's own unchanged-since-preview checks still hold.
+ */
+async function saveOpenEditors(app: MergeHost['app'], paths: readonly string[]): Promise<void> {
+  for (const leaf of app.workspace?.getLeavesOfType('markdown') ?? []) {
+    const view = leaf.view as { file?: { path?: string } | null; save?: () => Promise<void> };
+    if (!view.file?.path || !paths.includes(view.file.path) || typeof view.save !== 'function') continue;
+    try {
+      await view.save();
+    } catch (err) {
+      console.error('Manual merge: could not save an open editor', err);
+    }
+  }
+}
+
 /**
  * Write the log line, then regenerate the index. The target is written by
  * now, so each step's failure is logged to the console and does not report
@@ -89,7 +138,7 @@ async function recordMerge(engine: MergeEngine, source: string, target: string, 
     console.error('Manual merge: log update failed', err);
   }
   try {
-    await engine.generateIndexFromEngine();
+    await engine.generateIndexForMerge();
   } catch (err) {
     console.error('Manual merge: index update failed', err);
   }
@@ -162,7 +211,9 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
   };
   const labels = getSectionLabels(host.settings);
 
+  const pair = [sourcePath, target.path];
   try {
+    await saveOpenEditors(host.app, pair);
     const plan = await planManualMerge(deps, {
       sourcePath,
       targetPath: target.path,
@@ -193,6 +244,9 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     // The log and the index are written inside the lock, so an ingest that
     // waits for the merge does not race them on log.md, index.md or its stage.
     const result = await engine.runMerge(async () => {
+      // Typed while the preview was open: saved now, it fails apply's
+      // unchanged-since-preview check instead of being lost.
+      await saveOpenEditors(host.app, pair);
       const r = await applyManualMerge(deps, plan);
       // Refused before any write: nothing to log or re-index.
       if (r.status !== 'not-merged') await recordMerge(engine, source, targetName, r);
@@ -203,7 +257,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
         ? fill(getText(lang, 'mergeLinksChanged'), {
           source, count: result.stale, files: (result.blockedFiles ?? []).map(shortName).join(', ') || '—',
         })
-        : blockedText(lang, sourcePath, result.stale, result.blockedFiles ?? []));
+        : planBlockedText(lang, plan, result.stale, result.blockedFiles ?? []));
       return;
     }
     const values = {
@@ -211,7 +265,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
       target: targetName,
       links: result.linksRewritten,
       stale: result.stale,
-      error: result.error ?? '',
+      error: result.error === undefined ? '' : reasonText(lang, result.errorCode, result.error),
     };
     ui.notice(
       result.status === 'merged' ? fill(getText(lang, 'mergeDone'), values)
@@ -220,7 +274,7 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
           : fill(getText(lang, 'mergeSourceNotDeleted'), values)
     );
   } catch (err) {
-    ui.notice(fill(getText(lang, 'mergeFailed'), { error: err instanceof Error ? err.message : String(err) }));
+    ui.notice(fill(getText(lang, 'mergeFailed'), { error: reasonText(lang, err instanceof MergeError ? err.code : undefined, err) }));
   }
 }
 
@@ -277,7 +331,7 @@ function obsidianMergeUi(plugin: MergeCommandHost): MergeUi {
         confirm: getText(lang, 'mergeConfirm'),
         cancel: getText(lang, 'cancelButton'),
         blocked: plan.blockedLinks > 0
-          ? blockedText(lang, plan.sourcePath, plan.blockedLinks, plan.blockedFiles)
+          ? planBlockedText(lang, plan, plan.blockedLinks, plan.blockedFiles)
           : undefined,
       }, resolve).open();
     }),

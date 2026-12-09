@@ -63,6 +63,8 @@ export interface RetargetMetadataCache {
     headings?: Array<{ heading: string; level: number; position: { start: { line: number }; end: { line: number } } }>;
     /** Links in frontmatter properties. They carry no offsets, so they are counted, never rewritten. */
     frontmatterLinks?: Array<{ key: string; link: string; original: string }>;
+    /** Block ids (`^id`), keyed by id. A manual merge refuses two pages that share one. */
+    blocks?: Record<string, unknown>;
   } | null;
   getFirstLinkpathDest(linkpath: string, sourcePath: string): RetargetFile | null;
 }

@@ -910,9 +910,12 @@ describe('review round 6: headings come from the metadata cache', () => {
       '# Alpha', '',
       '> [!note]', '> ## Quoted', '> text', '',
       'After.', '',
-      '## Beta', '',
-      // The blank lines on both sides of the dropped `# Beta` stay.
-      '> [!info]', '> ### Boxed', '> ### Inner', '', '',
+      // Round 9, finding 2: `# Beta` comes after the callout, so it is not
+      // the page's title. It moves down like any heading, and the section is
+      // named apart from it (finding 4).
+      '## Beta (merged)', '',
+      '> [!info]', '> ### Boxed', '> ### Inner', '',
+      '### Beta', '',
       'Text.', '',
       '## Related Entities', '',
       '- [[Gamma]]', '',
@@ -1094,5 +1097,65 @@ describe('review round 8', () => {
     expect(p.blockedLinks).toBe(1);
     const result = await applyManualMerge(deps, p);
     expect(result).toMatchObject({ status: 'not-merged', reason: 'blocked', stale: 1 });
+  });
+});
+
+describe('review round 9', () => {
+  it('keeps an H1 that is not the first line of the body, moved down, with its anchor (finding 2)', async () => {
+    const { deps, fake } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '---\ntype: entity\n---\n\nIntro text.\n\n# Appendix\n\nMore.\n',
+      'Notes/Gamma.md': 'See [[Beta#Appendix]].\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('## Beta\n\nIntro text.\n\n### Appendix\n\nMore.\n');
+    expect((await applyManualMerge(deps, p)).status).toBe('merged');
+    expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Appendix]].\n');
+  });
+
+  it('blocks the merge when the source and the target share a block id (finding 3)', async () => {
+    const { deps, deleted } = setup({
+      [TGT]: '# Alpha\n\nA paragraph. ^shared\n',
+      [SRC]: '# Beta\n\nB paragraph. ^Shared\n\nOther. ^own\n',
+    });
+    const p = await plan(deps);
+    expect(p.duplicateBlockIds).toEqual(['shared']);
+    expect(p.blockedLinks).toBe(1);
+    expect(await applyManualMerge(deps, p)).toMatchObject({ status: 'not-merged', reason: 'blocked' });
+    expect(deleted).toEqual([]);
+  });
+
+  it('names the section apart from a heading that moves in from the source (finding 4)', async () => {
+    const { deps } = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n\n## Beta\n\nInner.\n' });
+    const p = await plan(deps);
+    expect(p.sectionName).toBe('Beta (merged)');
+    expect(p.collision).toBe(true);
+    expect(p.mergedContent).toContain('## Beta (merged)\n\nText.\n\n### Beta\n\nInner.\n');
+  });
+
+  it('reads an empty frontmatter and fences with trailing spaces (finding 5)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\n---\n# Alpha\n',
+      [SRC]: '---  \ntags:\n  - place\n---  \n\n# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toMatch(/tags:\n {2}- "place"/);
+    expect(p.mergedContent.match(/^---/gm)).toHaveLength(2);
+    expect(p.mergedContent).toContain('\n---\n\n# Alpha\n\n## Beta\n\nText.\n');
+  });
+
+  it('keeps the target\'s created value when either is not an ISO date (finding 7)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\ncreated: March 2026\n---\n# Alpha\n',
+      [SRC]: '---\ncreated: 2026-01-01\n---\n# Beta\n\nText.\n',
+    });
+    expect((await plan(deps)).mergedContent).toContain('created: March 2026');
+  });
+
+  it('throws a merge error with a code, not only a message, when a page changed after the preview (finding 6)', async () => {
+    const { deps, fake } = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n' });
+    const p = await plan(deps);
+    fake.write(SRC, '# Beta\n\nTyped.\n');
+    await expect(applyManualMerge(deps, p)).rejects.toMatchObject({ code: 'changed' });
   });
 });
