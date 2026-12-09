@@ -236,7 +236,7 @@ async function existingInOtherRoots(
   // (some tests, a bare caller) reads the file.
   const vault = (ctx.app as { vault?: { getAbstractFileByPath?: (p: string) => unknown } } | null)?.vault;
   const indexed = typeof vault?.getAbstractFileByPath === 'function'
-    ? (p: string) => vault.getAbstractFileByPath!(p) !== null
+    ? (p: string) => vault.getAbstractFileByPath!(p) != null
     : null;
   const found: string[] = [];
   for (const root of roots) {

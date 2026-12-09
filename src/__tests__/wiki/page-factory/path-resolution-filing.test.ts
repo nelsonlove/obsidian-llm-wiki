@@ -278,6 +278,17 @@ describe('filing — several wiki folders', () => {
     expect(reads).not.toContain('topics/music/entities/Saxophone.md');
   });
 
+  // Review of PR #2, round 4, finding 3: an index that answers `undefined`
+  // for a missing path does not make the path exist.
+  it('a vault index that answers undefined for a missing file finds nothing there', async () => {
+    const { ctx } = makeCtx({ rows: [musicRow], pages: [somePage], reply: '{"match": false, "path": null, "folder": "wiki"}' });
+    (ctx as { app: unknown }).app = {
+      vault: { getMarkdownFiles: () => [], getAbstractFileByPath: () => undefined },
+    };
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(r.path).toBe('wiki/entities/Saxophone.md');
+  });
+
   it('uses the engine\'s wiki folders outside a run, when it gives them', async () => {
     let computed = 0;
     const { ctx } = makeCtx({ rows: [musicRow], files: { 'topics/music/entities/Saxophone.md': '# S' } });
