@@ -131,7 +131,10 @@ export class LogWriter {
         `${moves.map(m => `${this.linkTo(m.to)} ← ${this.withoutWikiFolder(m.from)} · ${m.classification}`).join('; ')}\n\n`;
     }
     if (filingFallbacks && filingFallbacks.length > 0) {
-      // English, as the unanswered-names line above: a diagnostic, not a label.
+      // The label is in the wiki language (`LogLabels`). Each reason in the
+      // brackets stays English on purpose: it is a diagnostic from the
+      // filing step (no LLM client, a reply that named no folder, …), kept
+      // as written so a bug report can quote it.
       entry += `**${labels.filingFallbacks}**：${filingFallbacks.length} — ` +
         `${filingFallbacks.map(f => `${f.name} (${f.reason})`).join('; ')}\n\n`;
     }
