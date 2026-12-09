@@ -130,12 +130,14 @@ export interface ManualMergePlan {
   /** Link edits planned for other files. */
   linkEdits: FileEdit[];
   /**
-   * Links that cannot be rewritten: in-memory edits that missed, a page with
-   * no cache, an unparseable form, a link to the source left in the merged text.
+   * Links in the two pages that cannot be rewritten: in-memory edits that
+   * missed, a link to the source left in the merged text. Links in other
+   * notes are not here: apply counts those again, from a fresh plan.
    */
   internalStale: number;
   /**
-   * Every link the merge cannot rewrite: `internalStale` plus links to the
+   * Every link the merge cannot rewrite: `internalStale` plus links in other
+   * notes whose written form cannot be parsed, links to the
    * source in other notes' properties, in canvases, and in notes the cache
    * has not indexed as they are now. Above 0, the merge is refused before
    * any write, because the source would have to be kept.
@@ -293,7 +295,7 @@ export async function planManualMerge(
   // `propertyLinks` already counts the target's own property links to the source.
   const leftInMerged = Math.max(0, inMerged - (propertyLinks.byFile.get(targetPath) ?? 0));
   // A missed edit stays in the merged text, so it is counted once.
-  const internalStale = Math.max(targetEdited.stale + sourceEdited.stale, leftInMerged) + other.unhandled;
+  const internalStale = Math.max(targetEdited.stale + sourceEdited.stale, leftInMerged);
   if (targetEdited.stale > 0 || leftInMerged > 0) blockedFiles.add(targetPath);
   if (sourceEdited.stale > 0) blockedFiles.add(sourcePath);
   const outside = await linksOutsideTheCache(deps, sourcePath, targetPath);
@@ -311,7 +313,7 @@ export async function planManualMerge(
     linkCount: linkEdits.length,
     linkEdits,
     internalStale,
-    blockedLinks: internalStale + propertyLinks.count + outside.count,
+    blockedLinks: internalStale + other.unhandled + propertyLinks.count + outside.count,
     blockedFiles: [...blockedFiles].sort(),
     retarget,
     sourceOriginal,
@@ -671,14 +673,15 @@ export async function applyManualMerge(
     };
   }
 
-  // The other notes about to change are the merge's own writes: tell the host
-  // first, so a watcher does not take them for edits to ingest.
-  for (const path of new Set(links.matched.map(e => e.file.path))) deps.beforeWrite?.(path);
-
   // Nothing is written before this line, so a throw here is a plain failure.
   // The write itself checks that the target still holds the previewed text,
   // so an edit made since the check above is refused, not overwritten.
   await deps.createOrUpdateFile(plan.targetPath, plan.mergedContent, plan.targetOriginal);
+
+  // The other notes about to change are the merge's own writes: tell the host
+  // first, so a watcher does not take them for edits to ingest. Only now, so
+  // a refused target write leaves no note marked as about to change.
+  for (const path of new Set(links.matched.map(e => e.file.path))) deps.beforeWrite?.(path);
 
   // From here on the target is written. A throw must not read as "nothing
   // happened": it becomes a result with the counts so far, so the caller
@@ -1069,6 +1072,115 @@ function shownValue(value: unknown, raw: readonly string[]): string {
   return raw.map(l => l.trim()).join(' ');
 }
 
+type ListKey = 'aliases' | 'sources' | 'tags';
+
+/** The text before a ` #` comment that is outside quotes. */
+function stripComment(text: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote === '"' && c === '\\') {
+      i++;
+    } else if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
+      return text.slice(0, i);
+    }
+  }
+  return text;
+}
+
+/** One YAML scalar, its quotes taken off; null for a quote that is not closed. */
+function readScalar(raw: string): string | null {
+  const v = raw.trim();
+  if (v.startsWith('"')) {
+    if (v.length < 2 || !v.endsWith('"')) return null;
+    try {
+      const parsed: unknown = JSON.parse(v);
+      return typeof parsed === 'string' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  if (v.startsWith("'")) {
+    if (v.length < 2 || !v.endsWith("'")) return null;
+    const inner = v.slice(1, -1);
+    return /'(?!')/.test(inner.replace(/''/g, '')) ? null : inner.replace(/''/g, "'");
+  }
+  return v;
+}
+
+/**
+ * The items of a flow list (`["Smith, John", JS]`), split on the commas
+ * outside quotes. Null when the text is not one flat, closed flow list.
+ */
+function readFlowList(text: string): string[] | null {
+  const v = text.trim();
+  if (!v.startsWith('[') || !v.endsWith(']')) return null;
+  const items: string[] = [];
+  let quote: string | null = null;
+  let start = 1;
+  for (let i = 1; i < v.length - 1; i++) {
+    const c = v[i];
+    if (quote === '"' && c === '\\') {
+      i++;
+    } else if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '[' || c === ']' || c === '{' || c === '}') {
+      return null;
+    } else if (c === ',') {
+      items.push(v.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (quote) return null;
+  items.push(v.slice(start, v.length - 1));
+  const out: string[] = [];
+  for (const item of items) {
+    if (item.trim() === '') continue;
+    const value = readScalar(item);
+    if (value === null) return null;
+    out.push(value);
+  }
+  return out;
+}
+
+/**
+ * A list key's values, read from its own lines: a block list, a flow list
+ * (quote-aware, so a comma inside a quoted item stays), or a scalar, which
+ * is a one-item list. A scalar `tags:` is split on commas and spaces, as
+ * Obsidian reads it. Null when the lines cannot be read without loss.
+ * The shared `parseFrontmatter` splits a flow list on every comma, which is
+ * why the merge does not take these keys from it.
+ */
+function readList(lines: readonly string[] | undefined, key: ListKey): string[] | null {
+  if (!lines || lines.length === 0) return [];
+  const head = stripComment(lines[0].slice(lines[0].indexOf(':') + 1)).trim();
+  const rest = lines.slice(1).map(l => stripComment(l).trim()).filter(l => l !== '');
+  if (head === '') {
+    const items: string[] = [];
+    for (const line of rest) {
+      const m = /^-(?:\s+(.*))?$/.exec(line);
+      if (!m) return null;
+      const value = readScalar(m[1] ?? '');
+      if (value === null) return null;
+      if (value !== '') items.push(value);
+    }
+    return items;
+  }
+  // `[[Note]]` alone is a link written without quotes, not a nested list.
+  if (head.startsWith('[') && !/^\[\[[^\]]*\]\]$/.test(head)) return readFlowList([head, ...rest].join(' '));
+  if (rest.length > 0) return null;
+  const value = readScalar(head);
+  if (value === null) return null;
+  if (key === 'tags') return value.split(/[\s,]+/).filter(Boolean);
+  return value === '' ? [] : [value];
+}
+
 function dedupe(values: readonly string[], keyFn: (v: string) => string = v => v): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -1103,13 +1215,26 @@ function unionFrontmatter(
   const s = topLevelValues(sGroups);
   const dropped: DroppedFrontmatterValue[] = [];
 
-  const arr = (fm: FrontmatterData, key: 'aliases' | 'sources' | 'tags'): string[] =>
-    Array.isArray(fm[key]) ? fm[key] : [];
+  // The three list keys are read from their own lines (see `readList`). A
+  // source list that cannot be read is reported; a target list that cannot
+  // be read is kept as written, and the source's values for it are reported.
+  const verbatim: string[] = [];
+  const union = (key: ListKey, fromSourceExtra: string[], keyFn?: (v: string) => string): string[] => {
+    const tList = readList(tGroups.get(key), key);
+    const sList = readList(sGroups.get(key), key);
+    if (sList === null) dropped.push({ key, sourceValue: shownValue(undefined, sGroups.get(key) ?? []) });
+    const fromSource = [...fromSourceExtra, ...(sList ?? [])];
+    if (tList === null) {
+      verbatim.push(...(tGroups.get(key) ?? []));
+      if (fromSource.length > 0) dropped.push({ key, sourceValue: fromSource.join(', ') });
+      return [];
+    }
+    return dedupe([...tList, ...fromSource], keyFn);
+  };
   const excluded = new Set([norm(targetTitle), ...(typeof t.title === 'string' ? [norm(t.title)] : [])]);
-  const aliases = dedupe([...arr(t, 'aliases'), sourceTitle, ...arr(s, 'aliases')], norm)
-    .filter(a => !excluded.has(norm(a)));
-  const sources = dedupe([...arr(t, 'sources'), ...arr(s, 'sources')], v => v.trim().toLowerCase());
-  const tags = dedupe([...arr(t, 'tags'), ...arr(s, 'tags')]);
+  const aliases = union('aliases', [sourceTitle], norm).filter(a => !excluded.has(norm(a)));
+  const sources = union('sources', [], v => v.trim().toLowerCase());
+  const tags = union('tags', []);
   const created = [unquote(t.created), unquote(s.created)].filter((d): d is string => !!d).sort()[0];
 
   let type = unquote(s.type);
@@ -1145,6 +1270,7 @@ function unionFrontmatter(
       : JSON.stringify(t[key]) !== JSON.stringify(s[key]);
     if (differs) dropped.push({ key, sourceValue: shownValue(raw ? undefined : s[key], lines) });
   }
+  passthrough.push(...verbatim);
 
   const block = serializeFrontmatter(
     { type, created, updated: today, sources, tags, reviewed, aliases },

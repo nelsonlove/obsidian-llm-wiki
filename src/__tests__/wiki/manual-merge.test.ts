@@ -979,7 +979,8 @@ describe('review round 6: headings come from the metadata cache', () => {
     });
     const p = await plan(deps);
     // The user types in the target after the check, before the write.
-    deps.beforeWrite = () => { fake.write(TGT, '# Alpha\n\nTyped.\n'); };
+    const write = deps.createOrUpdateFile;
+    deps.createOrUpdateFile = async (path, c, e) => { fake.write(TGT, '# Alpha\n\nTyped.\n'); await write(path, c, e); };
     await expect(applyManualMerge(deps, p)).rejects.toThrow(/changed after the preview/);
     expect(fake.read(TGT)).toBe('# Alpha\n\nTyped.\n');
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Beta]].\n');
@@ -1019,5 +1020,79 @@ describe('review round 6: headings come from the metadata cache', () => {
     });
     const p = await plan(deps);
     expect(p.blockedLinks).toBe(0);
+  });
+});
+
+describe('review round 8', () => {
+  const fmOf = (content: string): string => content.slice(0, content.indexOf('\n---', 3) + 4);
+
+  it('reads a scalar aliases, tags and sources value as a list (finding 1)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\naliases: A1\ntags: person, place\nsources: "[[Note One]]"\n---\n\n# Alpha\n',
+      [SRC]: '---\naliases: B1\ntags: thing other\nsources: "[[Note Two]]"\n---\n\n# Beta\n\nText.\n',
+    });
+    const fm = fmOf((await plan(deps)).mergedContent);
+    expect(fm).toMatch(/aliases:\n {2}- "A1"\n {2}- "Beta"\n {2}- "B1"/);
+    expect(fm).toMatch(/tags:\n {2}- "person"\n {2}- "place"\n {2}- "thing"\n {2}- "other"/);
+    expect(fm).toMatch(/sources:\n {2}- "\[\[Note One\]\]"\n {2}- "\[\[Note Two\]\]"/);
+  });
+
+  it('keeps a comma inside a quoted flow-list item (finding 2)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\naliases: ["Smith, John", "JS"]\ntags: [a, "b, c"]\n---\n\n# Alpha\n',
+      [SRC]: '---\naliases: [\'O\'\'Brien, Pat\']\n---\n\n# Beta\n\nText.\n',
+    });
+    const fm = fmOf((await plan(deps)).mergedContent);
+    expect(fm).toMatch(/aliases:\n {2}- "Smith, John"\n {2}- "JS"\n {2}- "Beta"\n {2}- "O'Brien, Pat"/);
+    expect(fm).toMatch(/tags:\n {2}- "a"\n {2}- "b, c"/);
+  });
+
+  it('keeps the target\'s list lines as written when they cannot be read, and reports the source\'s (finding 2)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\naliases: ["open, A1\n---\n\n# Alpha\n',
+      [SRC]: '---\naliases: [B1]\n---\n\n# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    const fm = fmOf(p.mergedContent);
+    expect(fm).toContain('aliases: ["open, A1');
+    expect(fm.match(/aliases:/g)).toHaveLength(1);
+    expect(p.droppedFrontmatter).toEqual([{ key: 'aliases', sourceValue: 'Beta, B1' }]);
+  });
+
+  it('tells the host about a note only after the target is written (finding 3)', async () => {
+    const { deps } = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n', 'Notes/Gamma.md': 'See [[Beta]].\n' });
+    const p = await plan(deps);
+    const order: string[] = [];
+    const write = deps.createOrUpdateFile;
+    deps.createOrUpdateFile = async (path, c, e) => { order.push(`target ${path}`); await write(path, c, e); };
+    deps.beforeWrite = path => { order.push(`note ${path}`); };
+    await applyManualMerge(deps, p);
+    expect(order).toEqual([`target ${TGT}`, 'note Notes/Gamma.md']);
+
+    const second = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n', 'Notes/Gamma.md': 'See [[Beta]].\n' });
+    const q = await plan(second.deps);
+    const told: string[] = [];
+    second.deps.createOrUpdateFile = async () => { throw new Error('locked'); };
+    second.deps.beforeWrite = path => { told.push(path); };
+    await expect(applyManualMerge(second.deps, q)).rejects.toThrow('locked');
+    expect(told).toEqual([]);
+  });
+
+  it('counts a link it cannot rewrite once, in the preview and at apply (finding 5)', async () => {
+    const G = 'Notes/Gamma.md';
+    const { deps, fake } = setup({ [TGT]: '# Alpha\n', [SRC]: '# Beta\n\nText.\n', [G]: 'See [[Beta]].\n' });
+    // The cache reports a written form the rebuild cannot parse.
+    const cache = fake.metadataCache.getFileCache;
+    deps.metadataCache = {
+      ...fake.metadataCache,
+      getFileCache: f => {
+        const c = cache(f);
+        return f.path === G && c ? { ...c, links: (c.links ?? []).map(l => ({ ...l, original: '[[Beta' })) } : c;
+      },
+    };
+    const p = await plan(deps);
+    expect(p.blockedLinks).toBe(1);
+    const result = await applyManualMerge(deps, p);
+    expect(result).toMatchObject({ status: 'not-merged', reason: 'blocked', stale: 1 });
   });
 });
