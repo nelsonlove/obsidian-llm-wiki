@@ -235,6 +235,20 @@ describe('claimingRow (the "test a folder" box)', () => {
   it('says reserved for a reserved folder name', () => {
     expect(claimingRow('wiki', [row('folder', 'x/sources')], 'x/sources')).toEqual({ kind: 'reserved' });
   });
+
+  // Review of PR #2, finding 8: the box agrees with the roots the wiki uses.
+  it('nested rows: the row whose folder is the root claims, as computeWikiRoots decides', () => {
+    const nested = [row('glob', 'topics/*/*', undefined, 'r1'), row('folder', 'topics/music', undefined, 'r2')];
+    const folders = ['topics', 'topics/music', 'topics/music/jazz'];
+    // Row 1's folder holds row 0's root, so computeWikiRoots drops it.
+    expect(claimingRow('wiki', nested, 'topics/music/jazz', folders)).toEqual({ kind: 'row', index: 0 });
+    expect(claimingRow('wiki', nested, 'topics/music/jazz/entities', folders)).toEqual({ kind: 'row', index: 0 });
+    expect(claimingRow('wiki', nested, 'topics/music', folders)).toEqual({ kind: 'none' });
+  });
+
+  it('the config folder is never claimed', () => {
+    expect(claimingRow('wiki', [row('glob', '*')], '.obsidian', ['.obsidian'], '.obsidian')).toEqual({ kind: 'none' });
+  });
 });
 
 describe('rowMatchPreview', () => {

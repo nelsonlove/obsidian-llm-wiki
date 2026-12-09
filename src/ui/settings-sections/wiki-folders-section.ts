@@ -212,7 +212,7 @@ function renderTestAndFilingToggles(
     .setPlaceholder(tab.getText('wikiFoldersTestPlaceholder'))
     .onChange(value => {
       if (value.trim().length === 0) { testResultEl.setText(''); return; }
-      const claim = claimingRow(tempSettings.wikiFolder, rows(), value);
+      const claim = claimingRow(tempSettings.wikiFolder, rows(), value, listVaultFolders(tab.app), tab.app.vault.configDir);
       if (claim.kind === 'home') testResultEl.setText(tab.getText('wikiFoldersTestHome'));
       else if (claim.kind === 'row') testResultEl.setText(tab.getText('wikiFoldersTestRow').replace('{n}', String(claim.index + 2)));
       else if (claim.kind === 'reserved') testResultEl.setText(tab.getText('wikiFoldersTestReserved'));

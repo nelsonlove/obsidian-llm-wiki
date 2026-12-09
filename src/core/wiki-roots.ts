@@ -282,27 +282,27 @@ export type RowClaim =
   | { kind: 'none' };
 
 /**
- * Which row claims a folder path, for the "test a folder" box. A path inside
- * a claimed folder is claimed by the same row.
+ * Which row claims a folder path, for the "test a folder" box: the row of the
+ * root that holds the path, as `computeWikiRoots` decides it (nesting, the
+ * config folder and reserved names included). A path inside a root is
+ * claimed by the same row. The path and its parents count as folders even
+ * before they exist, so a planned folder can be tested.
  */
 export function claimingRow(
   homeFolder: string,
   rows: readonly WikiFolderRow[],
   folderPath: string,
+  allFolders: readonly string[] = [],
+  configDir?: string,
 ): RowClaim {
-  const home = normalizeFolderPath(homeFolder);
   const path = normalizeFolderPath(folderPath);
   if (path.length === 0) return { kind: 'none' };
-  if (home.length > 0 && isAtOrUnder(path, home)) return { kind: 'home' };
-  const compiled = rows.map(r => compileWikiFolderRow(r));
   const parts = path.split('/');
-  for (let n = 1; n <= parts.length; n++) {
-    const prefix = parts.slice(0, n).join('/');
-    if (hasReservedSegment(prefix)) break;
-    if (home.length > 0 && isAtOrUnder(home, prefix)) continue;
-    const index = compiled.findIndex(c => c.ok && c.test(prefix));
-    if (index !== -1) return { kind: 'row', index };
-  }
+  const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  const roots = computeWikiRoots(homeFolder, '', rows, [...allFolders, ...prefixes], configDir);
+  const root = roots.find(r => r.path.length > 0 && isAtOrUnder(path, r.path));
+  if (root?.home) return { kind: 'home' };
+  if (root && root.rowIndex !== undefined) return { kind: 'row', index: root.rowIndex };
   return hasReservedSegment(path) ? { kind: 'reserved' } : { kind: 'none' };
 }
 
