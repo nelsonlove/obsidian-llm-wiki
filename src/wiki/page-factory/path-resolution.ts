@@ -109,6 +109,31 @@ export interface PathResolutionContext extends AliasesContext {
    *  the folder to use, or null to keep the pick. Only called when the
    *  `wikiFilingAskMe` setting is on. */
   confirmFiling?: (request: FilingConfirmRequest) => Promise<string | null>;
+  /** True for a user-started ingest. "Ask me" is asked only then, never for
+   *  the watcher or auto-maintain. */
+  isInteractiveRun?: () => boolean;
+  /** The run's abort signal: a cancel closes the "ask me" modal. */
+  getAbortSignal?: () => AbortSignal | undefined;
+  /** State the filing step keeps for one ingest run; see `FilingRunState`. */
+  getFilingRun?: () => FilingRunState | undefined;
+}
+
+/**
+ * What the filing step keeps for one ingest run. The engine makes a fresh one
+ * per run; without one every call stands alone.
+ */
+export interface FilingRunState {
+  /** The wiki folders, computed once for the run. */
+  roots?: WikiRoot[];
+  /** Same-type, same-slug names resolved in this run: the first one's path,
+   *  so two pages resolved in parallel do not land in two folders. */
+  claims: Map<string, Promise<string | null>>;
+  /** The `wiki-folder:` answer per source note, read once. */
+  sourceFolders: Map<string, string | null>;
+}
+
+export function createFilingRunState(): FilingRunState {
+  return { claims: new Map(), sourceFolders: new Map() };
 }
 
 /** A new page the filing step put in the home folder for want of a pick. */
@@ -124,6 +149,9 @@ export interface FilingConfirmRequest {
   summary: string;
   pick: string;
   folders: string[];
+  /** The run's abort signal: when it fires, the modal closes and the pick
+   *  stands. */
+  signal?: AbortSignal;
 }
 
 /** Optional facts about the source note that a filing decision may use. */
@@ -141,11 +169,19 @@ async function readFrontmatterFolder(
   sourcePath: string | undefined,
   roots: readonly WikiRoot[],
 ): Promise<string | null> {
-  if (!sourcePath) return null;
-  const content = await ctx.tryReadFile(sourcePath);
-  if (!content) return null;
-  const raw: unknown = parseFrontmatter(content)?.['wiki-folder'];
-  if (typeof raw !== 'string') return null;
+  // Only a markdown note carries frontmatter; a PDF or an image is not read.
+  if (!sourcePath || !sourcePath.toLowerCase().endsWith('.md')) return null;
+  const cache = ctx.getFilingRun?.()?.sourceFolders;
+  let raw: string | null;
+  if (cache?.has(sourcePath)) {
+    raw = cache.get(sourcePath) ?? null;
+  } else {
+    const content = await ctx.tryReadFile(sourcePath);
+    const value: unknown = content ? parseFrontmatter(content)?.['wiki-folder'] : undefined;
+    raw = typeof value === 'string' ? value : null;
+    cache?.set(sourcePath, raw);
+  }
+  if (raw === null) return null;
   const wanted = normalizeFolderPath(raw);
   return roots.find(r => normalizeFolderPath(r.path) === wanted)?.path ?? null;
 }
@@ -238,12 +274,79 @@ async function fileByModelPick(
     return plan.fallBack(plan.createPath, `the reply named ${JSON.stringify(folder ?? null)}, which is not a wiki folder`);
   }
   let chosen = picked.path;
-  if (ctx.settings.wikiFilingAskMe === true && ctx.confirmFiling) {
-    const answer = await ctx.confirmFiling({ ...page, pick: chosen, folders: roots.map(r => r.path) });
-    if (answer !== null && roots.some(r => r.path === answer)) chosen = answer;
+  // "Ask me" only for a user-started ingest that is still running: the
+  // watcher and auto-maintain run unattended, and a cancelled run keeps the pick.
+  const signal = ctx.getAbortSignal?.();
+  const aborted = (): boolean => signal?.aborted === true;
+  const ask = ctx.settings.wikiFilingAskMe === true && ctx.isInteractiveRun?.() === true && !aborted();
+  if (ask && ctx.confirmFiling) {
+    const answer = await ctx.confirmFiling({ ...page, pick: chosen, folders: roots.map(r => r.path), signal });
+    if (answer !== null && !aborted() && roots.some(r => r.path === answer)) chosen = answer;
   }
   console.debug(`Entity resolution: "${page.name}" filed in ${chosen}`);
   return { path: pathIn(chosen) };
+}
+
+/** The last path segment without `.md`, lower-cased. */
+function pageKey(path: string): string {
+  const last = path.split('/').pop() ?? path;
+  return (last.toLowerCase().endsWith('.md') ? last.slice(0, -3) : last).toLowerCase();
+}
+
+/**
+ * The page a "match" reply names, only when it is a real page: the
+ * normalized path is listed, indexed or on disk; else the one listed page
+ * with the same file name (a model that put the home prefix on another
+ * folder's page); else null, and the reply counts as no match. A merge into
+ * a page that does not exist would create it at a made-up path.
+ */
+async function confirmMatchedPath(
+  ctx: PathResolutionContext,
+  normalized: string,
+  raw: string,
+  listed: readonly DedupCandidatePage[],
+  allPages: readonly WikiPageRef[],
+): Promise<string | null> {
+  if (listed.some(p => p.path === normalized) || allPages.some(p => p.path === normalized)) return normalized;
+  if ((await ctx.tryReadFile(normalized)) !== null) return normalized;
+  const hits = listed.filter(p => pageKey(p.path) === pageKey(raw));
+  return hits.length === 1 ? hits[0].path : null;
+}
+
+/** Act on a "match" reply: confirm the page, re-decide its classification
+ *  when a cross-folder claim routed the call here, and latch the name as an
+ *  alias. Null when the named page is not real. */
+async function settleMatch(
+  ctx: PathResolutionContext,
+  name: string,
+  result: { path?: string | null; classification?: string },
+  roots: readonly WikiRoot[],
+  listed: readonly DedupCandidatePage[],
+  allPages: readonly WikiPageRef[],
+  crossFolder: boolean,
+): Promise<ResolvedPathResult | null> {
+  const raw = result.path ?? '';
+  // A matched page may sit in any wiki folder; its path is kept as is.
+  const normalized = normalizeLLMPath(raw, ctx.settings.wikiFolder, roots.map(r => r.path));
+  const normalizedPath = await confirmMatchedPath(ctx, normalized, raw, listed, allPages);
+  if (normalizedPath === null) {
+    console.warn(`Entity resolution: "${name}" matched "${raw}", which is not a page — treated as no match`);
+    return null;
+  }
+  console.debug(`Entity resolution: "${name}" matched existing page "${normalizedPath}"`);
+  // On a cross-folder-routed match the reply also re-decided the
+  // entity/concept classification; act on it (possibly moving the page)
+  // before the alias append, which must target the final address.
+  let finalPath = normalizedPath;
+  if (crossFolder) {
+    finalPath = await applyClassificationDecision(ctx, normalizedPath, result.classification);
+  }
+  // Append the new name as an alias to the existing page to prevent future
+  // duplicates — through the same cross-page gate as the deterministic
+  // merge (the claims are computed against the pre-move address, the one
+  // `allPages` lists).
+  await appendAliases(ctx, finalPath, [name], aliasClaimsFromPages(allPages, normalizedPath));
+  return { path: finalPath };
 }
 
 /** The `existing_pages` block of the dedup prompt. */
@@ -306,13 +409,39 @@ export async function resolvePagePath(
   tags?: string[],
   filingSource?: FilingSource,
 ): Promise<ResolvedPathResult> {
+  // One wiki across several folders (`core/wiki-roots.ts`). With one folder
+  // `roots` is the home folder alone and nothing below changes. A run
+  // computes them once.
+  const run = ctx.getFilingRun?.();
+  const roots = run?.roots ?? getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
+  if (!run || roots.length <= 1) return resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
+
+  // Several folders: the page factory resolves pages in parallel, and two
+  // names with one slug would each be filed on their own, possibly in two
+  // folders. The first one's answer is the answer for the run.
+  const key = `${pageType}:${slugify(name, ctx.settings.slugCase === 'preserve').toLowerCase()}`;
+  const earlier = run.claims.get(key);
+  if (earlier) {
+    const path = await earlier;
+    if (path !== null) return { path };
+  }
+  const result = resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
+  run.claims.set(key, result.then(r => r.path, () => null));
+  return result;
+}
+
+async function resolveOnce(
+  ctx: PathResolutionContext,
+  roots: readonly WikiRoot[],
+  name: string,
+  pageType: 'entity' | 'concept',
+  summary: string,
+  tags?: string[],
+  filingSource?: FilingSource,
+): Promise<ResolvedPathResult> {
   const folder = pageType === 'entity' ? WIKI_SUBFOLDERS.entities : WIKI_SUBFOLDERS.concepts;
   const slug = slugify(name, ctx.settings.slugCase === 'preserve');
   const slugPath = `${ctx.settings.wikiFolder}/${folder}/${slug}.md`;
-
-  // One wiki across several folders (`core/wiki-roots.ts`). With one folder
-  // `roots` is the home folder alone and nothing below changes.
-  const roots = getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
   const pathIn = (root: string): string => `${root}/${folder}/${slug}.md`;
 
   // The ambiguous fallback deliberately does NOT latch the designator as an
@@ -451,7 +580,8 @@ export async function resolvePagePath(
     const selected = selectDedupCandidates(name, summary, wikiPages);
     // The pages that actually carry the designator lead the list; the lexical
     // pre-filter supplies the rest as context.
-    const pagesList = renderDedupPagesList([...seeded, ...selected.filter(p => !seeded.some(c => c.path === p.path))]);
+    const listed = [...seeded, ...selected.filter(p => !seeded.some(c => c.path === p.path))];
+    const pagesList = renderDedupPagesList(listed);
 
     const client = ctx.getClient();
     if (!client) return fallBack(fallbackPath, 'no LLM client');
@@ -524,22 +654,8 @@ export async function resolvePagePath(
     };
 
     if (result.match && result.path) {
-      // A matched page may sit in any wiki folder; its path is kept as is.
-      const normalizedPath = normalizeLLMPath(result.path, ctx.settings.wikiFolder, roots.map(r => r.path));
-      console.debug(`Entity resolution: "${name}" matched existing page "${normalizedPath}"`);
-      // On a cross-folder-routed match the reply also re-decided the
-      // entity/concept classification; act on it (possibly moving the page)
-      // before the alias append, which must target the final address.
-      let finalPath = normalizedPath;
-      if (crossCandidates.length > 0) {
-        finalPath = await applyClassificationDecision(ctx, normalizedPath, result.classification);
-      }
-      // Append the new name as an alias to the existing page to prevent future
-      // duplicates — through the same cross-page gate as the deterministic
-      // merge above (`allPages` is still in scope here; the claims are
-      // computed against the pre-move address, the one `allPages` lists).
-      await appendAliases(ctx, finalPath, [name], aliasClaimsFromPages(allPages, normalizedPath));
-      return { path: finalPath };
+      const matched = await settleMatch(ctx, name, result, roots, listed, allPages, crossCandidates.length > 0);
+      if (matched) return matched;
     }
 
     // No match: a new page. When the model files it, take its folder.

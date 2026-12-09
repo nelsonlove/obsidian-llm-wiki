@@ -172,6 +172,7 @@ export class LLMWikiPlugin extends Plugin {
           confirm: getText(lang, 'wikiFilingModalConfirm'),
         },
         onChoice: resolve,
+        signal: request.signal,
       }).open();
     });
 

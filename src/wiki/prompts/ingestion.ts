@@ -148,5 +148,5 @@ Do NOT create a new name — only match against the existing pages listed above.
 **Wiki folders:**
 {{wiki_folders}}
 
-**Filing:** The wiki is spread over the folders above. Also output "folder": the folder path, exactly as listed, where a NEW page for this entity/concept belongs. Judge from the name, type and summary, and from each folder's description. Output "folder" whether or not you found a match.`,
+**Filing:** The wiki is spread over the folders above. When you output "path", copy it exactly as listed in the existing pages above. Also output "folder": the folder path, exactly as listed, where a NEW page for this entity/concept belongs. Judge from the name, type and summary, and from each folder's description. Output "folder" whether or not you found a match.`,
 };

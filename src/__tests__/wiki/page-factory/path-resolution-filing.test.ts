@@ -7,6 +7,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   resolvePagePath,
+  createFilingRunState,
+  type FilingRunState,
   type PathResolutionContext,
 } from '../../../wiki/page-factory/path-resolution';
 import type { LLMWikiSettings, WikiFolderRow, WikiPageRef } from '../../../types';
@@ -19,12 +21,19 @@ function makeCtx(opts: {
   pages?: WikiPageRef[];
   reply?: string | null;
   settings?: Partial<LLMWikiSettings>;
-  confirm?: (req: { name: string; pick: string; folders: string[] }) => Promise<string | null>;
+  confirm?: (req: { name: string; pick: string; folders: string[]; signal?: AbortSignal }) => Promise<string | null>;
+  /** A user-started ingest ("ask me" applies only to these). */
+  interactive?: boolean;
+  signal?: AbortSignal;
+  run?: FilingRunState;
+  /** Delay before the model answers, in ms. */
+  replyDelay?: number;
 } = {}) {
   const files = new Map<string, string>(Object.entries(opts.files ?? {}));
+  const reads: string[] = [];
   const calls: Call[] = [];
   const fallbacks: Array<{ name: string; reason: string }> = [];
-  const confirmRequests: Array<{ name: string; pick: string; folders: string[] }> = [];
+  const confirmRequests: Array<{ name: string; pick: string; folders: string[]; signal?: AbortSignal }> = [];
   const ctx: PathResolutionContext = {
     settings: {
       wikiFolder: 'wiki',
@@ -34,7 +43,7 @@ function makeCtx(opts: {
       ...opts.settings,
     } as LLMWikiSettings,
     app: { vault: { getMarkdownFiles: () => [] } },
-    async tryReadFile(p: string) { return files.get(p) ?? null; },
+    async tryReadFile(p: string) { reads.push(p); return files.get(p) ?? null; },
     async createOrUpdateFile(p: string, c: string) { files.set(p, c); },
     getClient() {
       if (opts.reply === null) return null;
@@ -44,6 +53,7 @@ function makeCtx(opts: {
             content: args.messages[0].content,
             schemaKeys: Object.keys(args.response_format?.schema?.shape ?? {}),
           });
+          if (opts.replyDelay) await new Promise(r => setTimeout(r, opts.replyDelay));
           return opts.reply ?? '{"match": false, "path": null}';
         },
       } as never;
@@ -51,16 +61,19 @@ function makeCtx(opts: {
     async buildSystemPrompt() { return 'system'; },
     async getExistingWikiPages() { return opts.pages ?? []; },
     onFilingFallback: f => { fallbacks.push(f); },
+    isInteractiveRun: () => opts.interactive === true,
+    getAbortSignal: () => opts.signal,
+    ...(opts.run ? { getFilingRun: () => opts.run } : {}),
     ...(opts.confirm
       ? {
-          confirmFiling: async (req: { name: string; pick: string; folders: string[] }) => {
+          confirmFiling: async (req: { name: string; pick: string; folders: string[]; signal?: AbortSignal }) => {
             confirmRequests.push(req);
             return opts.confirm!(req);
           },
         }
       : {}),
   };
-  return { ctx, calls, fallbacks, files, confirmRequests };
+  return { ctx, calls, fallbacks, files, confirmRequests, reads };
 }
 
 const musicRow: WikiFolderRow = { id: 'r1', type: 'folder', value: 'topics/music', description: 'Songs and players' };
@@ -224,6 +237,7 @@ describe('filing — several wiki folders', () => {
       rows: [musicRow, foodRow],
       pages: [somePage],
       settings: { wikiFilingAskMe: true },
+      interactive: true,
       reply: '{"match": false, "path": null, "folder": "topics/music"}',
       confirm: async () => 'topics/food',
     });
@@ -243,6 +257,143 @@ describe('filing — several wiki folders', () => {
     });
     await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
     expect(confirmRequests).toHaveLength(0);
+  });
+
+  // Review of PR #2, finding 5.
+  it('"ask me" is not asked for a watcher or auto-maintain ingest: the pick stands', async () => {
+    const { ctx, confirmRequests } = makeCtx({
+      rows: [musicRow, foodRow],
+      pages: [somePage],
+      settings: { wikiFilingAskMe: true },
+      interactive: false,
+      reply: '{"match": false, "path": null, "folder": "topics/music"}',
+      confirm: async () => 'topics/food',
+    });
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(confirmRequests).toHaveLength(0);
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+  });
+
+  it('"ask me" gets the run\'s abort signal, and a cancelled run keeps the pick', async () => {
+    const controller = new AbortController();
+    const { ctx, confirmRequests } = makeCtx({
+      rows: [musicRow, foodRow],
+      pages: [somePage],
+      settings: { wikiFilingAskMe: true },
+      interactive: true,
+      signal: controller.signal,
+      reply: '{"match": false, "path": null, "folder": "topics/music"}',
+      // The modal closes on abort and answers null.
+      confirm: async (req) => {
+        controller.abort();
+        return req.signal?.aborted ? null : 'topics/food';
+      },
+    });
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(confirmRequests[0].signal).toBe(controller.signal);
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+  });
+
+  it('"ask me" is not asked once the run is already cancelled', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { ctx, confirmRequests } = makeCtx({
+      rows: [musicRow, foodRow],
+      pages: [somePage],
+      settings: { wikiFilingAskMe: true },
+      interactive: true,
+      signal: controller.signal,
+      reply: '{"match": false, "path": null, "folder": "topics/music"}',
+      confirm: async () => 'topics/food',
+    });
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(confirmRequests).toHaveLength(0);
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+  });
+});
+
+describe('a match the model names wrongly (review of PR #2, finding 4)', () => {
+  const beta: WikiPageRef = { path: 'topics/music/entities/Beta.md', title: 'Beta', wikiLink: '' };
+
+  it('a home prefix on another folder\'s page resolves to the listed page by its name', async () => {
+    const { ctx } = makeCtx({
+      rows: [musicRow],
+      pages: [beta],
+      files: { 'topics/music/entities/Beta.md': '---\ntitle: Beta\n---\n# Beta' },
+      reply: '{"match": true, "path": "wiki/entities/Beta.md", "folder": "topics/music"}',
+    });
+    const r = await resolvePagePath(ctx, 'Betah', 'entity', 'The same band.');
+    expect(r.path).toBe('topics/music/entities/Beta.md');
+  });
+
+  it('a match on a page that does not exist is no match: the page is filed', async () => {
+    const { ctx } = makeCtx({
+      rows: [musicRow],
+      pages: [beta],
+      files: { 'topics/music/entities/Beta.md': '# Beta' },
+      reply: '{"match": true, "path": "wiki/entities/Nowhere.md", "folder": "topics/music"}',
+    });
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(r.path).toBe('topics/music/entities/Saxophone.md');
+  });
+
+  it('only the folder block tells the model to copy a listed path exactly', async () => {
+    const single = makeCtx({ pages: [somePage] });
+    await resolvePagePath(single.ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(single.calls[0].content).not.toContain('exactly as listed in the existing pages');
+    const multi = makeCtx({ rows: [musicRow], pages: [somePage], reply: '{"match": false, "path": null, "folder": "wiki"}' });
+    await resolvePagePath(multi.ctx, 'Saxophone', 'entity', 'A wind instrument.');
+    expect(multi.calls[0].content).toContain('exactly as listed in the existing pages');
+  });
+});
+
+describe('one run, two pages with the same name (review of PR #2, finding 6)', () => {
+  it('resolved in parallel, both land on the first one\'s folder', async () => {
+    const run = createFilingRunState();
+    let n = 0;
+    const replies = [
+      '{"match": false, "path": null, "folder": "topics/music"}',
+      '{"match": false, "path": null, "folder": "topics/food"}',
+    ];
+    const { ctx } = makeCtx({ rows: [musicRow, foodRow], pages: [somePage], run, replyDelay: 5 });
+    const client = ctx.getClient()!;
+    ctx.getClient = () => ({
+      createMessage: async (args: never) => { await client.createMessage(args); return replies[n++]; },
+    }) as never;
+    const [a, b] = await Promise.all([
+      resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.'),
+      resolvePagePath(ctx, 'saxophone', 'entity', 'Same instrument.'),
+    ]);
+    expect(a.path).toBe('topics/music/entities/Saxophone.md');
+    expect(b.path).toBe(a.path);
+    expect(n).toBe(1);
+  });
+});
+
+describe('`wiki-folder:` is read once per source (review of PR #2, finding 10)', () => {
+  it('two pages from one source read the source note once in a run', async () => {
+    const run = createFilingRunState();
+    const { ctx, reads } = makeCtx({
+      rows: [musicRow, foodRow],
+      pages: [somePage],
+      run,
+      files: { 'notes/dinner.md': '---\nwiki-folder: topics/food\n---\nBody' },
+    });
+    await resolvePagePath(ctx, 'Saxophone', 'entity', 'x', undefined, { sourcePath: 'notes/dinner.md' });
+    await resolvePagePath(ctx, 'Trumpet', 'entity', 'y', undefined, { sourcePath: 'notes/dinner.md' });
+    expect(reads.filter(p => p === 'notes/dinner.md')).toHaveLength(1);
+  });
+
+  it('a source that is not a markdown note is not read for `wiki-folder:`', async () => {
+    const { ctx, reads } = makeCtx({
+      rows: [musicRow],
+      pages: [somePage],
+      files: { 'notes/scan.pdf': '---\nwiki-folder: topics/music\n---' },
+      reply: '{"match": false, "path": null, "folder": "wiki"}',
+    });
+    const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'x', undefined, { sourcePath: 'notes/scan.pdf' });
+    expect(reads).not.toContain('notes/scan.pdf');
+    expect(r.path).toBe('wiki/entities/Saxophone.md');
   });
 });
 

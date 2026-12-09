@@ -85,7 +85,21 @@ export interface EngineContext {
     summary: string;
     pick: string;
     folders: string[];
+    /** The run's abort signal: when it fires the modal closes, pick stands. */
+    signal?: AbortSignal;
   }) => Promise<string | null>;
+  /** True for a user-started ingest; "ask me" filing is asked only then. */
+  isInteractiveRun?: () => boolean;
+  /**
+   * The filing step's state for the current ingest run
+   * (`page-factory/path-resolution.ts` `FilingRunState`): the wiki folders
+   * computed once, same-slug claims, and each source's `wiki-folder:`.
+   */
+  getFilingRun?: () => {
+    roots?: Array<{ path: string; home: boolean; description: string; rowId?: string; rowIndex?: number }>;
+    claims: Map<string, Promise<string | null>>;
+    sourceFolders: Map<string, string | null>;
+  } | undefined;
   onProgress?: (message: string) => void;
   onDone?: (report: IngestReport) => void;
 }

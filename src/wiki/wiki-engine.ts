@@ -35,7 +35,8 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
-import { getWikiRootPaths, resolveWikiRelPath, rootOf, wikiRelPath } from '../core/wiki-roots';
+import { getWikiRootPaths, getWikiRoots, resolveWikiRelPath, rootOf, wikiRelPath } from '../core/wiki-roots';
+import { createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
 import type { ConversionResult } from '../core/pdf-conversion-types';
@@ -196,6 +197,10 @@ export class WikiEngine {
   private pendingFilingFallbacks: Array<{ name: string; reason: string }> = [];
   /** "Ask me" filing: one confirmation at a time, in arrival order. */
   private filingConfirmChain: Promise<unknown> = Promise.resolve();
+  /** The filing step's state for the running ingest; a fresh one per run. */
+  private filingRun: FilingRunState | undefined;
+  /** True while a user-started (interactive) ingest runs. */
+  private runInteractive = false;
   private onProgress: ((message: string) => void) | null;
   private onDone: ((report: IngestReport) => void) | null;
   /**
@@ -313,6 +318,8 @@ export class WikiEngine {
       onPageMoved: move => this.pendingMoves.push(move),
       onFilingFallback: fallback => { this.pendingFilingFallbacks.push(fallback); },
       confirmFiling: request => this.confirmFiling(request),
+      isInteractiveRun: () => this.runInteractive,
+      getFilingRun: () => this.filingRun,
       onProgress: msg => this.notifyProgress(msg),
       onDone: report => this.onDone?.(report),
     };
@@ -420,7 +427,9 @@ export class WikiEngine {
     if (path.startsWith(`${wikiFolder}/entities/`) ||
         path.startsWith(`${wikiFolder}/concepts/`) ||
         path.startsWith(`${wikiFolder}/sources/`)) return true;
-    // Other wiki folders hold entities/ and concepts/ only.
+    // Other wiki folders hold entities/ and concepts/ only. The cheap test
+    // first, so a plain note never makes the folders be computed.
+    if (!path.includes('/entities/') && !path.includes('/concepts/')) return false;
     const root = rootOf(path, this.getWikiRootPaths());
     return root !== null && root !== wikiFolder &&
       (path.startsWith(`${root}/entities/`) || path.startsWith(`${root}/concepts/`));
@@ -428,7 +437,9 @@ export class WikiEngine {
 
   /** The wiki folders, home first. With no extra rows: the home folder alone. */
   getWikiRootPaths(): string[] {
-    return getWikiRootPaths(this.app, this.settings);
+    // An ingest run computes the folders once (`filingRun.roots`).
+    const runRoots = this.filingRun?.roots;
+    return runRoots ? runRoots.map(r => r.path) : getWikiRootPaths(this.app, this.settings);
   }
 
   /**
@@ -1372,6 +1383,8 @@ export class WikiEngine {
       this.triageContradictions = null;
       this.pendingMoves = [];
       this.pendingFilingFallbacks = [];
+      this.filingRun = undefined;
+      this.runInteractive = false;
       this.endIngestion();
     }
   }
@@ -2120,6 +2133,9 @@ export class WikiEngine {
     // A batch context is what a folder or file-list ingest has; a single file is
     // the command that hands one path to `ingestSource`.
     this.ctx.granularity = resolveGranularity(this.settings, ingestModeOf(opts?.batchCtx));
+    // The filing step's run state: wiki folders computed once, fresh claims.
+    this.filingRun = { ...createFilingRunState(), roots: getWikiRoots(this.app, this.settings) };
+    this.runInteractive = opts?.interactive === true;
 
     // Setup cancellation support
     // v1.25.0 PR3 follow-up #7 (Bug C): AbortController / onIngestionStart
@@ -2969,28 +2985,19 @@ export class WikiEngine {
    * open one at a time. Without a way to show a modal (no `onConfirmFiling`
    * set), the pick stands.
    */
-  private confirmFiling(request: {
-    name: string;
-    pageType: 'entity' | 'concept';
-    summary: string;
-    pick: string;
-    folders: string[];
-  }): Promise<string | null> {
+  private confirmFiling(request: FilingConfirmRequest): Promise<string | null> {
     const show = this.onConfirmFiling;
     if (!show) return Promise.resolve(null);
-    const next = this.filingConfirmChain.then(() => show(request), () => show(request));
+    // A run cancelled while this one waited its turn shows nothing.
+    const turn = (): Promise<string | null> => (request.signal?.aborted ? Promise.resolve(null) : show(request));
+    const next = this.filingConfirmChain.then(turn, turn);
     this.filingConfirmChain = next.catch(() => undefined);
     return next.catch(() => null);
   }
 
-  /** Set by the plugin: opens the "ask me" filing modal. */
-  onConfirmFiling: ((request: {
-    name: string;
-    pageType: 'entity' | 'concept';
-    summary: string;
-    pick: string;
-    folders: string[];
-  }) => Promise<string | null>) | null = null;
+  /** Set by the plugin: opens the "ask me" filing modal. It closes the modal
+   *  and answers null when `request.signal` fires. */
+  onConfirmFiling: ((request: FilingConfirmRequest) => Promise<string | null>) | null = null;
 
   /** Append a lint-fix entry to the operation log. */
   async logLintFix(operation: string, details: string): Promise<void> {

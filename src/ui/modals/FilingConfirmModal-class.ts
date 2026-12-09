@@ -28,10 +28,24 @@ export class FilingConfirmModal extends Modal {
       folders: string[];
       texts: FilingConfirmTexts;
       onChoice: (folder: string | null) => void;
+      /** The ingest run's abort signal: a cancel closes the modal and the
+       *  model's pick stands. */
+      signal?: AbortSignal;
     },
   ) {
     super(app);
     this.choice = opts.pick;
+  }
+
+  open(): void {
+    const { signal } = this.opts;
+    if (signal?.aborted) {
+      this.decided = true;
+      this.opts.onChoice(null);
+      return;
+    }
+    signal?.addEventListener('abort', () => { this.close(); }, { once: true });
+    super.open();
   }
 
   onOpen(): void {
