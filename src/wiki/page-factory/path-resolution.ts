@@ -171,6 +171,7 @@ async function readFrontmatterFolder(
   ctx: PathResolutionContext,
   sourcePath: string | undefined,
   roots: readonly WikiRoot[],
+  pageName: string,
 ): Promise<string | null> {
   // Only a markdown note carries frontmatter; a PDF or an image is not read.
   if (!sourcePath || !sourcePath.toLowerCase().endsWith('.md')) return null;
@@ -186,7 +187,16 @@ async function readFrontmatterFolder(
   }
   if (raw === null) return null;
   const wanted = normalizeFolderPath(raw);
-  return roots.find(r => normalizeFolderPath(r.path) === wanted)?.path ?? null;
+  const found = roots.find(r => normalizeFolderPath(r.path) === wanted)?.path ?? null;
+  // A value naming no wiki folder is ignored (the model files the page), and
+  // the log says so with the value, so a typo in the note can be found.
+  if (found === null) {
+    ctx.onFilingFallback?.({
+      name: pageName,
+      reason: `wiki-folder: ${JSON.stringify(raw)} in ${sourcePath} names no wiki folder; the model filed the page`,
+    });
+  }
+  return found;
 }
 
 /** The folder block for the dedup prompt: each folder's path and description,
@@ -259,7 +269,7 @@ async function planFiling(
   filingSource: FilingSource | undefined,
 ): Promise<FilingPlan> {
   const multiRoot = roots.length > 1;
-  const overrideRoot = multiRoot ? await readFrontmatterFolder(ctx, filingSource?.sourcePath, roots) : null;
+  const overrideRoot = multiRoot ? await readFrontmatterFolder(ctx, filingSource?.sourcePath, roots, name) : null;
   const filingByModel = multiRoot && overrideRoot === null;
   const createPath = overrideRoot !== null ? pathIn(overrideRoot) : slugPath;
   const fallBack = (path: string, reason: string): ResolvedPathResult => {

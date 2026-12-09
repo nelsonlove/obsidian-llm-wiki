@@ -196,8 +196,8 @@ describe('filing — several wiki folders', () => {
     expect(calls[0].content).not.toContain('- folder:');
   });
 
-  it('a `wiki-folder:` value that is not a wiki folder is ignored', async () => {
-    const { ctx } = makeCtx({
+  it('a `wiki-folder:` value that is not a wiki folder is ignored, and the log is told', async () => {
+    const { ctx, fallbacks } = makeCtx({
       rows: [musicRow],
       pages: [somePage],
       files: { 'notes/n.md': '---\nwiki-folder: nowhere\n---\nBody' },
@@ -205,6 +205,10 @@ describe('filing — several wiki folders', () => {
     });
     const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.', undefined, { sourcePath: 'notes/n.md' });
     expect(r.path).toBe('topics/music/entities/Saxophone.md');
+    // Review of PR #2, round 3, finding 7: the ignored value is reported.
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0].name).toBe('Saxophone');
+    expect(fallbacks[0].reason).toContain('"nowhere"');
   });
 
   it('sample titles: up to 5 page titles per folder when the setting is on', async () => {
