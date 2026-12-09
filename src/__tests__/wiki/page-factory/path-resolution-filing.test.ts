@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   resolvePagePath,
+  applyQueuedAliases,
   createFilingRunState,
   type FilingRunState,
   type PathResolutionContext,
@@ -510,6 +511,26 @@ describe('one run, two pages with the same name (review of PR #2, finding 6)', (
     const b = await resolvePagePath(ctx, 'Hi Hat', 'entity', 'Same cymbals.');
     expect(b.path).toBe(a.path);
     expect(files.get('topics/music/entities/Hi-Hat.md')).toContain('"Hi Hat"');
+  });
+
+  // Review of PR #2, round 5, finding 7: the claimed page may not be written
+  // yet when the second spelling comes; the alias waits for it.
+  it('the alias of a second spelling waits until the claimed page is written', async () => {
+    const run = createFilingRunState();
+    const { ctx, files } = makeCtx({ rows: [musicRow], run, pages: [somePage], reply: '{"match": false, "path": null, "folder": "topics/music"}' });
+    const a = await resolvePagePath(ctx, 'Hi-Hat', 'entity', 'A pair of cymbals.');
+    const b = await resolvePagePath(ctx, 'Hi Hat', 'entity', 'Same cymbals.');
+    expect(b.path).toBe(a.path);
+    expect(files.has(a.path!)).toBe(false);
+
+    files.set(a.path!, '---\ntitle: Hi-Hat\naliases: []\n---\n# Hi-Hat\n');
+    await applyQueuedAliases(ctx, run);
+    expect(files.get(a.path!)).toContain('"Hi Hat"');
+
+    // Applied once: a second call adds nothing.
+    const after = files.get(a.path!);
+    await applyQueuedAliases(ctx, run);
+    expect(files.get(a.path!)).toBe(after);
   });
 });
 

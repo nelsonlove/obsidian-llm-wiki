@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createWikiEngineHarness } from '../__support__/wiki-engine-harness';
 import { buildCoCitationGraph } from '../../core/co-citation';
+import { createFilingRunState } from '../../wiki/page-factory/path-resolution';
 
 const page = (title: string, summary: string) =>
   `---\ntype: entity\naliases: []\n---\n# ${title}\n\n${summary}\n`;
@@ -146,6 +147,21 @@ describe('wiki folders through the engine', () => {
     expect(told).toHaveBeenCalledTimes(1);
     expect(engine.getWikiRootPaths()).toEqual(['wiki', 'topics/jazz', 'topics/music']);
     expect((await h.engine.getExistingWikiPages()).map(p => p.path)).toContain('topics/jazz/entities/delta.md');
+  });
+
+  // Review of PR #2, round 5, finding 7: the end-of-run pass adds the aliases
+  // the filing step queued for pages not written at the time.
+  it('the end-of-run pass adds queued aliases', async () => {
+    const h = createWikiEngineHarness({
+      files: { ...baseFiles, 'topics/music/entities/Hi-Hat.md': '---\ntitle: Hi-Hat\naliases: []\n---\n# Hi-Hat\n' },
+      settings: { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    });
+    const run = createFilingRunState();
+    run.queuedAliases!.set('topics/music/entities/Hi-Hat.md', ['Hi Hat']);
+    (h.engine as unknown as { filingRun: unknown }).filingRun = run;
+    await h.engine.repointLinksAfterRun(['topics/music/entities/Hi-Hat.md']);
+    expect(h.files.get('topics/music/entities/Hi-Hat.md')).toContain('"Hi Hat"');
+    expect(run.queuedAliases!.size).toBe(0);
   });
 
   // Review of PR #2, round 4, finding 1: the summary is written before its

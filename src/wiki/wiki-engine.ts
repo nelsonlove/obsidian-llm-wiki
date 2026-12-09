@@ -36,7 +36,7 @@ import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoC
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
 import { getWikiRoots, plannedPagePath, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot } from '../core/wiki-roots';
-import { createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
+import { applyQueuedAliases, createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
 import type { ConversionResult } from '../core/pdf-conversion-types';
@@ -2421,6 +2421,9 @@ export class WikiEngine {
    * the pages are already on disk.
    */
   async repointLinksAfterRun(pagePaths: string[]): Promise<{ pages: number; links: number }> {
+    // The run's pages are written now: add the aliases the filing step
+    // queued for a page that was not written when another spelling reused it.
+    if (this.filingRun) await applyQueuedAliases(this.ctx, this.filingRun);
     const paths = [...new Set(pagePaths)].filter(p => p.endsWith('.md'));
     const result = { pages: 0, links: 0 };
     if (paths.length === 0) return result;

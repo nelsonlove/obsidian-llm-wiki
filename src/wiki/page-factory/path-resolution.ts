@@ -137,13 +137,36 @@ export interface FilingRunState {
   /** The name each claim was first made for, so another spelling reusing
    *  the claim is added to the page as an alias. */
   claimNames?: Map<string, string>;
+  /** Aliases from another spelling whose claimed page was not written yet,
+   *  by page path; `applyQueuedAliases` adds them once the run's pages are. */
+  queuedAliases?: Map<string, string[]>;
   /** The `wiki-folder:` read per source note, read once: the promise is
    *  stored before it settles, so parallel pages share it. */
   sourceFolders: Map<string, Promise<string | null>>;
 }
 
 export function createFilingRunState(): FilingRunState {
-  return { claims: new Map(), claimNames: new Map(), sourceFolders: new Map() };
+  return { claims: new Map(), claimNames: new Map(), queuedAliases: new Map(), sourceFolders: new Map() };
+}
+
+/**
+ * Add the aliases a run queued for pages that were not written when another
+ * spelling reused their claim. Called once the run's pages are written
+ * (`WikiEngine.repointLinksAfterRun`); the queue is emptied, so a second
+ * call adds nothing.
+ */
+export async function applyQueuedAliases(
+  ctx: AliasesContext & Pick<PathResolutionContext, 'getExistingWikiPages'>,
+  run: FilingRunState,
+): Promise<void> {
+  const queued = run.queuedAliases;
+  if (!queued || queued.size === 0) return;
+  const entries = [...queued];
+  queued.clear();
+  const pages = await ctx.getExistingWikiPages();
+  for (const [path, names] of entries) {
+    await appendAliases(ctx, path, names, aliasClaimsFromPages(pages, path));
+  }
 }
 
 /** A new page the filing step put in the home folder for want of a pick. */
@@ -454,12 +477,16 @@ export async function resolvePagePath(
     const path = await earlier;
     if (path !== null) {
       // Another spelling of the same name ("Hi Hat" after "Hi-Hat"): keep it
-      // as an alias, as a decided match does. A page not written yet takes
-      // no alias (appendAliases reads the page first).
+      // as an alias, as a decided match does. A page not written yet gets
+      // it queued, and `applyQueuedAliases` adds it after the run's writes.
       const first = run.claimNames?.get(key);
       if (first !== undefined && first !== name) {
-        const pages = await ctx.getExistingWikiPages();
-        await appendAliases(ctx, path, [name], aliasClaimsFromPages(pages, path));
+        if ((await ctx.tryReadFile(path)) === null && run.queuedAliases) {
+          run.queuedAliases.set(path, [...(run.queuedAliases.get(path) ?? []), name]);
+        } else {
+          const pages = await ctx.getExistingWikiPages();
+          await appendAliases(ctx, path, [name], aliasClaimsFromPages(pages, path));
+        }
       }
       return { path };
     }
