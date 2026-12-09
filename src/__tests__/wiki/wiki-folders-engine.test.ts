@@ -77,6 +77,23 @@ describe('wiki folders through the engine', () => {
     expect(two.files.get('wiki/notes/p.md')).toBe('# P\n\nSee [[wiki/entities/alpha|Alpha]] and [[sources/s]].\n');
   });
 
+  // Review of PR #2, round 8, finding 4: a new page's folder is made just
+  // before the page is created, and only then.
+  it('a new page in a folder the vault does not have gets the folder first', async () => {
+    const h = createWikiEngineHarness({ files: baseFiles });
+    const steps: string[] = [];
+    const vault = h.app.vault as unknown as { createFolder: (p: string) => Promise<void>; create: (p: string, c: string) => Promise<void> };
+    const create = vault.create;
+    vault.createFolder = async (p: string) => { steps.push(`mkdir ${p}`); };
+    vault.create = async (p: string, c: string) => { steps.push(`create ${p}`); await create(p, c); };
+    await h.engine.createOrUpdateFile('topics/jazz/entities/sax.md', '# Sax\n');
+    expect(steps).toEqual(['mkdir topics/jazz/entities', 'create topics/jazz/entities/sax.md']);
+
+    steps.length = 0;
+    await h.engine.createOrUpdateFile('wiki/entities/alpha.md', page('Alpha', 'Changed.'));
+    expect(steps).toEqual([]);
+  });
+
   // Review of PR #2, round 2, finding 7: between runs the wiki folders are
   // computed once, and computed again after a settings or folder change.
   it('caches the wiki folders until the rows or the vault folders change', () => {

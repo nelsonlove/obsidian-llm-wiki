@@ -467,7 +467,7 @@ export async function resolvePagePath(
   const run = ctx.getFilingRun?.();
   const roots = run?.roots ?? ctx.getWikiRoots?.() ?? getWikiRoots(ctx.app as WikiRootsApp, ctx.settings);
   if (roots.length <= 1) return resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
-  if (!run) return withPageFolder(ctx, resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource));
+  if (!run) return resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
 
   // Several folders: the page factory resolves pages in parallel, and two
   // names with one slug would each be filed on their own, possibly in two
@@ -490,29 +490,17 @@ export async function resolvePagePath(
       return { path };
     }
   }
-  const result = withPageFolder(ctx, resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource));
+  const result = resolveOnce(ctx, roots, name, pageType, summary, tags, filingSource);
   run.claims.set(key, result.then(r => r.path, () => null));
   run.claimNames?.set(key, name);
   return result;
 }
 
 /**
- * Make the folder of the resolved page when the vault does not have it yet.
- * Only the home folder is made at startup (`ensureWikiStructure`); another
- * wiki folder may have no entities/ or concepts/ until its first page, and
- * `vault.create` does not make a missing folder. "Already exists" (a
- * parallel page, or an index that lags) is not an error.
+ * Make the folder that holds `path` when the vault does not have it. Used by
+ * the classification move; a new page's folder is made by the engine's write
+ * (`WikiEngine.rawWrite`), just before the page is created.
  */
-async function withPageFolder(
-  ctx: PathResolutionContext,
-  pending: Promise<ResolvedPathResult>,
-): Promise<ResolvedPathResult> {
-  const result = await pending;
-  if (result.path !== null) await ensureFolderOf(ctx, result.path);
-  return result;
-}
-
-/** Make the folder that holds `path` when the vault does not have it. */
 async function ensureFolderOf(ctx: PathResolutionContext, path: string): Promise<void> {
   const cut = path.lastIndexOf('/');
   if (cut <= 0) return;

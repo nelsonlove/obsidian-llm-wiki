@@ -279,9 +279,10 @@ describe('filing — several wiki folders', () => {
     expect(reads).not.toContain('topics/music/entities/Saxophone.md');
   });
 
-  // Review of PR #2, round 5, finding 1: a wiki folder without entities/ yet
-  // gets it before the page is written there.
-  it('makes the picked folder\'s entities/ when it is missing', async () => {
+  // Review of PR #2, round 8, finding 4: the folder is made where the page is
+  // written (`WikiEngine.rawWrite`), not when its path is resolved, so a
+  // generation that fails leaves no empty folder behind.
+  it('resolving a page in a folder without entities/ makes no folder', async () => {
     const { ctx } = makeCtx({ rows: [musicRow], pages: [somePage], reply: '{"match": false, "path": null, "folder": "topics/music"}' });
     const made: string[] = [];
     (ctx as { app: unknown }).app = {
@@ -293,7 +294,7 @@ describe('filing — several wiki folders', () => {
     };
     const r = await resolvePagePath(ctx, 'Saxophone', 'entity', 'A wind instrument.');
     expect(r.path).toBe('topics/music/entities/Saxophone.md');
-    expect(made).toEqual(['topics/music/entities']);
+    expect(made).toEqual([]);
   });
 
   it('a folder that already exists is not an error', async () => {

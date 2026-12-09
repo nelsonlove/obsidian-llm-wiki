@@ -91,8 +91,8 @@ const ALLOWED: Record<string, string> = {
   'wiki/lint/scanners.ts:642': 'sources',
   'wiki/page-factory/contextualize.ts:90': 'sources',
   'wiki/page-factory/merge-page.ts:405': 'relpath',
-  'wiki/page-factory/path-resolution.ts:545': 'new-page-home',
-  'wiki/page-factory/path-resolution.ts:604': 'multiroot',
+  'wiki/page-factory/path-resolution.ts:531': 'new-page-home',
+  'wiki/page-factory/path-resolution.ts:590': 'multiroot',
   'wiki/page-factory/stub-page.ts:60': 'multiroot',
   'wiki/page-factory/stub-page.ts:195': 'new-page-home',
   'wiki/query-engine/pipeline/load-pages.ts:87': 'multiroot',
@@ -101,10 +101,10 @@ const ALLOWED: Record<string, string> = {
   'wiki/wiki-engine.ts:431': 'multiroot',
   'wiki/wiki-engine.ts:432': 'multiroot',
   'wiki/wiki-engine.ts:433': 'sources',
-  'wiki/wiki-engine.ts:679': 'sources',
-  'wiki/wiki-engine.ts:2388': 'structure',
-  'wiki/wiki-engine.ts:2389': 'structure',
-  'wiki/wiki-engine.ts:3035': 'multiroot',
+  'wiki/wiki-engine.ts:699': 'sources',
+  'wiki/wiki-engine.ts:2408': 'structure',
+  'wiki/wiki-engine.ts:2409': 'structure',
+  'wiki/wiki-engine.ts:3056': 'multiroot',
 };
 
 function hits(): string[] {

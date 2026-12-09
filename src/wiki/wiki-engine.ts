@@ -444,6 +444,26 @@ export class WikiEngine {
     return this.getWikiRoots().map(r => r.path);
   }
 
+  /**
+   * Make the folder a new file goes in, when the vault does not have it.
+   * Only the home folder is made at startup (`ensureWikiStructure`); another
+   * wiki folder may have no entities/ or concepts/ until its first page, and
+   * `vault.create` does not make a missing folder. Done here, just before the
+   * create, so a generation that fails leaves no empty folder. "Already
+   * exists" (a parallel page, or an index that lags) is not an error.
+   */
+  private async ensureParentFolder(path: string): Promise<void> {
+    const cut = path.lastIndexOf('/');
+    if (cut <= 0) return;
+    const folder = path.slice(0, cut);
+    if (this.app.vault.getAbstractFileByPath(folder) != null) return;
+    try {
+      await this.app.vault.createFolder(folder);
+    } catch {
+      // Already there.
+    }
+  }
+
   /** This engine as the holder of the wiki-folder cache (`heldWikiRootPaths`). */
   private heldRoots(): WikiRootsSource {
     return { app: this.app, settings: this.settings, wikiEngine: this };
@@ -2839,6 +2859,7 @@ export class WikiEngine {
 
         // File genuinely does not appear to exist — attempt to create it.
         console.debug(`Attempt ${attempt + 1}: File not found, creating:`, path);
+        await this.ensureParentFolder(path);
         await this.app.vault.create(path, content);
         console.debug('Create success:', path);
         return 'created';
