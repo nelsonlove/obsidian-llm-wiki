@@ -184,7 +184,7 @@ async function readFrontmatterFolder(
   const cached = cache?.has(sourcePath) === true;
   let raw: string | null;
   if (cached) {
-    raw = cache!.get(sourcePath) ?? null;
+    raw = cache.get(sourcePath) ?? null;
   } else {
     const content = await ctx.tryReadFile(sourcePath);
     const value: unknown = content ? parseFrontmatter(content)?.['wiki-folder'] : undefined;

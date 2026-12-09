@@ -1428,12 +1428,18 @@ export class WikiEngine {
     } finally {
       this.triageContradictions = null;
       this.pendingMoves = [];
-      this.pendingFilingFallbacks = [];
-      this.pendingIgnoredWikiFolders = [];
-      this.filingRun = undefined;
+      this.endFilingRun();
       this.runInteractive = false;
       this.endIngestion();
     }
+  }
+
+  /** Drop the filing step's run state and what it had for the log, so a
+   *  later run inherits none of it. */
+  private endFilingRun(): void {
+    this.pendingFilingFallbacks = [];
+    this.pendingIgnoredWikiFolders = [];
+    this.filingRun = undefined;
   }
 
   /**
