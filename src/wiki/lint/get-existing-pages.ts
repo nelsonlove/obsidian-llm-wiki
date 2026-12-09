@@ -2,7 +2,7 @@ import { App } from 'obsidian';
 import { parseFrontmatter, extractBody } from '../../core/frontmatter';
 import { CANDIDATE_WINDOW_TEXT_CHARS } from '../../constants';
 import { isInFolderScope } from '../../core/folder-scope';
-import { wikiRelPath } from '../../core/wiki-roots';
+import { wikiContentFolders, wikiRelPath } from '../../core/wiki-roots';
 import type { WikiPageRef } from '../../types';
 
 /** The file shape this module reads. `TFile` satisfies it; so does a plain object. */
@@ -79,7 +79,9 @@ function toWikiPageEntry(
 /** True when a vault path belongs in the wiki page index. */
 function isIndexableWikiPath(path: string, roots: readonly string[]): boolean {
   return (
-    roots.some(r => isInFolderScope(path, r, false)) &&
+    // Another wiki folder holds wiki pages only in entities/ and concepts/;
+    // the rest of it is the user's own notes (shape 1).
+    wikiContentFolders(roots).some(r => isInFolderScope(path, r, false)) &&
     !path.includes('index.md') &&
     !path.includes('log.md') &&
     !path.includes('/schema/') &&

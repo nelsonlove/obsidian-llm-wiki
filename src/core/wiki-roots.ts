@@ -223,6 +223,24 @@ export function getWikiRootPaths(app: WikiRootsApp, settings: WikiRootsSettings)
   return getWikiRoots(app, settings).map(r => r.path);
 }
 
+/**
+ * The folders that hold wiki content, from the root paths (home first): the
+ * home folder whole, and only `entities/` and `concepts/` of every other root.
+ * A non-home wiki folder is the user's own folder (shape 1): every other note
+ * in it is the user's, never indexed, never linted, and still a source. With
+ * one root this is that root alone, unchanged.
+ */
+export function wikiContentFolders(rootPaths: readonly string[]): string[] {
+  if (rootPaths.length <= 1) return [...rootPaths];
+  const [home, ...others] = rootPaths;
+  return [home, ...others.flatMap(r => [`${r}/entities`, `${r}/concepts`])];
+}
+
+/** `wikiContentFolders` of the current settings. */
+export function getWikiContentFolders(app: WikiRootsApp, settings: WikiRootsSettings): string[] {
+  return wikiContentFolders(getWikiRootPaths(app, settings));
+}
+
 /** The root a vault path is inside, or null. */
 export function rootOf(path: string, roots: readonly string[]): string | null {
   for (const r of roots) {

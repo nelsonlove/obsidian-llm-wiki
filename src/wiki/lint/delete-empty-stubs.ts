@@ -3,6 +3,7 @@ import { parseFrontmatter, extractBody } from '../../core/frontmatter';
 import { isPageEmpty } from './utils';
 import { isStubPage } from '../page-factory/stub-page';
 import { isInFolderScope } from '../../core/folder-scope';
+import { wikiContentFolders } from '../../core/wiki-roots';
 import { planDisplayNameRestores, applyRestorePlan } from '../../core/link-retarget';
 
 /**
@@ -64,7 +65,9 @@ export async function deleteEmptyStubs(
   /** The home wiki folder, or every wiki folder (`core/wiki-roots.ts`). */
   wikiFolder: string | readonly string[]
 ): Promise<DeleteEmptyStubsResult> {
-  const wikiFolders: readonly string[] = typeof wikiFolder === 'string' ? [wikiFolder] : wikiFolder;
+  // Roots, home first: another wiki folder is the user's own folder, and only
+  // its entities/ and concepts/ are wiki pages (shape 1).
+  const wikiFolders: readonly string[] = typeof wikiFolder === 'string' ? [wikiFolder] : wikiContentFolders(wikiFolder);
   const files = ctx.app.vault.getMarkdownFiles()
     .filter(f => wikiFolders.some(w => isInFolderScope(f.path, w, false)) &&
                  !f.path.endsWith('/index.md') &&

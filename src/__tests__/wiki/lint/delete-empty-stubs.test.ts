@@ -287,3 +287,18 @@ describe('deleteEmptyStubs — the links pointing at a collected stub', () => {
     expect(order).toEqual([`delete:${STUB}`, `write:${REFERRER}`]);
   });
 });
+
+describe('deleteEmptyStubs — one wiki across several folders (shape 1)', () => {
+  it('never collects a short user note that sits in another wiki folder', async () => {
+    const { ctx } = createMockContext({
+      vaultFiles: {
+        'topics/music/todo.md': '# Todo\n\nshort',
+        'topics/music/concepts/smart-batch-skip.md': deadLinkStub('Smart Batch Skip', 'Notizen/note.md'),
+      },
+    });
+    const deleted: string[] = [];
+    ctx.deleteFile = async (p: string) => { deleted.push(p); };
+    await deleteEmptyStubs(ctx, [WIKI, 'topics/music']);
+    expect(deleted).toEqual(['topics/music/concepts/smart-batch-skip.md']);
+  });
+});

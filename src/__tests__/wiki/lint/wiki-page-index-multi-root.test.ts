@@ -25,6 +25,8 @@ const files = {
   'topics/music/entities/beta.md': page('Beta'),
   'topics/music/concepts/gamma.md': page('Gamma'),
   'topics/other/entities/delta.md': page('Delta'),
+  // The user's own note in a wiki folder: not a wiki page (shape 1).
+  'topics/music/rehearsal notes.md': page('Rehearsal notes'),
 };
 
 describe('WikiPageIndex across roots', () => {
@@ -50,5 +52,12 @@ describe('WikiPageIndex across roots', () => {
     expect(beta.wikiLink).toBe('[[topics/music/entities/beta|beta]]');
     const alpha = pages.find(p => p.title === 'alpha')!;
     expect(alpha.wikiLink).toBe('[[entities/alpha|alpha]]');
+  });
+});
+
+describe('a user note in another wiki folder', () => {
+  it('is not in the page index: only entities/ and concepts/ are wiki content there', async () => {
+    const pages = await getExistingWikiPages(makeApp(files), 'wiki', ['wiki', 'topics/music']);
+    expect(pages.map(p => p.path)).not.toContain('topics/music/rehearsal notes.md');
   });
 });

@@ -14,8 +14,10 @@ describe('source scope across wiki folders', () => {
     expect(isExcludedFromSourcePicker('wiki/entities/x.md', 'wiki', '.obsidian')).toBe(true);
   });
 
-  it('excludes every wiki folder and its pages', () => {
-    expect(isExcludedFromSourcePicker('topics/music', roots, '.obsidian')).toBe(true);
+  it('excludes the home folder and the page folders of every other wiki folder', () => {
+    expect(isExcludedFromSourcePicker('wiki', roots, '.obsidian')).toBe(true);
+    expect(isExcludedFromSourcePicker('topics/music/entities', roots, '.obsidian')).toBe(true);
+    expect(isExcludedFromSourcePicker('topics/music/concepts/y.md', roots, '.obsidian')).toBe(true);
     expect(isExcludedFromSourcePicker('topics/music/entities/x.md', roots, '.obsidian')).toBe(true);
     expect(isExcludedFromSourcePicker('topics/notes.md', roots, '.obsidian')).toBe(false);
   });
@@ -24,5 +26,14 @@ describe('source scope across wiki folders', () => {
     expect(isIngestableSource('topics/music/entities/x.md', '/', true, roots, '.obsidian', never)).toBe(false);
     expect(isIngestableSource('topics/notes.md', '/', true, roots, '.obsidian', never)).toBe(true);
     expect(isInSourceScope('topics/music/concepts/y.md', 'topics', false, roots, '.obsidian')).toBe(false);
+  });
+});
+
+describe('a user note in another wiki folder (shape 1)', () => {
+  it('stays a source: only entities/ and concepts/ are wiki content there', () => {
+    expect(isExcludedFromSourcePicker('topics/music', roots, '.obsidian')).toBe(false);
+    expect(isExcludedFromSourcePicker('topics/music/practice log.md', roots, '.obsidian')).toBe(false);
+    expect(isIngestableSource('topics/music/practice log.md', 'topics/music', false, roots, '.obsidian', never)).toBe(true);
+    expect(isIngestableSource('topics/music/practice log.md', '/', true, roots, '.obsidian', never)).toBe(true);
   });
 });
