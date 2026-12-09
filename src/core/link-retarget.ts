@@ -59,6 +59,8 @@ export interface RetargetMetadataCache {
     embeds?: RetargetReference[];
     /** Block sections; only `type === 'table'` is read, to escape an alias pipe. */
     sections?: Array<{ type: string; position: { start: { offset: number }; end: { offset: number } } }>;
+    /** The headings as Obsidian parsed them, by line. A manual merge reads them instead of scanning the text. */
+    headings?: Array<{ heading: string; level: number; position: { start: { line: number }; end: { line: number } } }>;
     /** Links in frontmatter properties. They carry no offsets, so they are counted, never rewritten. */
     frontmatterLinks?: Array<{ key: string; link: string; original: string }>;
   } | null;
@@ -391,7 +393,8 @@ function sourcesRegion(text: string): { start: number; end: number } | null {
   let end = -1;
   for (const line of fm[1].split('\n')) {
     const lineEnd = offset + line.length;
-    const topLevel = !/^[ \t]/.test(line) && !/^-/.test(line) && line.trim() !== '';
+    // A `# comment` line at column 0 is no key: it does not end the property.
+    const topLevel = !/^[ \t]/.test(line) && !/^[-#]/.test(line) && line.trim() !== '';
     if (start < 0) {
       if (topLevel && /^sources\s*:/.test(line)) { start = offset; end = lineEnd; }
     } else if (topLevel) {
@@ -476,9 +479,10 @@ export function referencesInFile(deps: RetargetDeps, filePath: string): InFileRe
 export function countFrontmatterLinksTo(
   deps: RetargetDeps,
   destPath: string
-): { count: number; files: string[] } {
+): { count: number; files: string[]; byFile: Map<string, number> } {
   let count = 0;
   const files = new Set<string>();
+  const byFile = new Map<string, number>();
   for (const file of deps.vault.getMarkdownFiles()) {
     if (file.path === destPath) continue;
     const links = deps.metadataCache.getFileCache(file)?.frontmatterLinks ?? [];
@@ -490,16 +494,25 @@ export function countFrontmatterLinksTo(
       if (deps.metadataCache.getFirstLinkpathDest(linkpath, file.path)?.path !== destPath) continue;
       count++;
       files.add(file.path);
+      byFile.set(file.path, (byFile.get(file.path) ?? 0) + 1);
     }
   }
-  return { count, files: [...files].sort() };
+  return { count, files: [...files].sort(), byFile };
 }
 
-/** Fenced code blocks and inline code spans, blanked so their links are not read. */
+/**
+ * Fenced code blocks, inline code spans (opened and closed by backtick runs
+ * of the same length, inside one paragraph) and `%%` comments, blanked so
+ * their links are not read. A comment with no closing `%%` runs to the end.
+ */
 function withoutCode(text: string): string {
   return text
     .replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, '')
-    .replace(/`[^`\n]*`/g, '');
+    // No lookbehind (the Obsidian rules forbid it): `$1` is the character
+    // before the span. The length cap keeps a text with many unpaired
+    // backticks fast; a longer span is read as text, which can only block.
+    .replace(/(^|[^`])(`+)(?!`)(?:(?:[^\n]|\n(?![ \t]*\n)){0,1000}?[^`\n])?\2(?!`)/g, '$1')
+    .replace(/%%[\s\S]*?(?:%%|(?![\s\S]))/g, '');
 }
 
 /** The linkpath of a markdown link destination: no `<>`, no title, no `#subpath`, decoded. */

@@ -33,6 +33,9 @@ const { NoticeMock } = vi.hoisted(() => {
 vi.mock('obsidian', () => ({
   // Basic exports
   normalizePath: (path: string) => path,
+  // The key Obsidian compares headings by: special characters become spaces, spaces shrink.
+  stripHeading: (heading: string) =>
+    heading.replace(/[!"#$%&()*+,.:;<=>?@^`{|}~/[\]\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim(),
   Notice: NoticeMock,
   // Standalone icon setter (Lucide glyph into an element). The hero uses it
   // directly; `Setting.addButton().setIcon()` goes through a different path.

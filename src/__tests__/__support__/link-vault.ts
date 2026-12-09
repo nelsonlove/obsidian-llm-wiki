@@ -29,6 +29,12 @@ export interface FakeSection {
   position: { start: { offset: number }; end: { offset: number } };
 }
 
+export interface FakeHeading {
+  heading: string;
+  level: number;
+  position: { start: { line: number }; end: { line: number } };
+}
+
 export interface FakeFrontmatterLink {
   key: string;
   link: string;
@@ -48,6 +54,7 @@ export interface FakeLinkVault {
       links?: FakeReference[];
       embeds?: FakeReference[];
       sections?: FakeSection[];
+      headings?: FakeHeading[];
       frontmatterLinks?: FakeFrontmatterLink[];
     } | null;
     getFirstLinkpathDest(linkpath: string, sourcePath: string): { path: string } | null;
@@ -191,6 +198,44 @@ function scanTables(content: string): FakeSection[] {
   return sections;
 }
 
+/**
+ * Headings as the cache's `headings` reports them, by line: ATX headings (up
+ * to three spaces of indent, a closing `#` run taken off) and setext headings
+ * (one text line over `===` or `---`). Frontmatter and fenced code are
+ * skipped; a fence closes only on its own character, at least as long.
+ */
+function scanHeadings(content: string): FakeHeading[] {
+  const out: FakeHeading[] = [];
+  const lines = content.split('\n').map(l => l.replace(/\r$/, ''));
+  let i = 0;
+  if (lines[0] === '---') {
+    const close = lines.indexOf('---', 1);
+    if (close > 0) i = close + 1;
+  }
+  let fence: { char: string; length: number } | null = null;
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence.char && f[1].length >= fence.length && /^[ \t]*$/.test(line.slice(f[0].length))) fence = null;
+      continue;
+    }
+    if (f) { fence = { char: f[1][0], length: f[1].length }; continue; }
+    // A heading inside a quote or a callout is reported too, as a heading of the page.
+    const atx = /^(?: {0,3}|(?:[ \t]*>)+[ \t]*)(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    if (atx) {
+      out.push({ heading: (atx[2] ?? '').trim(), level: atx[1].length, position: { start: { line: i }, end: { line: i } } });
+      continue;
+    }
+    const under = /^ {0,3}(=+|-+)[ \t]*$/.exec(lines[i + 1] ?? '');
+    if (under && line.trim() !== '' && !/^\s*([-*+>|]|\d+[.)]\s)/.test(line)) {
+      out.push({ heading: line.trim(), level: under[1][0] === '=' ? 1 : 2, position: { start: { line: i }, end: { line: i + 1 } } });
+      i++;
+    }
+  }
+  return out;
+}
+
 export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVault {
   const files = new Map<string, string>(Object.entries(initial));
   const processed: string[] = [];
@@ -246,7 +291,7 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
         if (!files.has(file.path)) return null;
         const content = cachedText.get(file.path) ?? files.get(file.path);
         if (content === undefined) return null;
-        return { ...scanReferences(content), sections: scanTables(content), frontmatterLinks: scanFrontmatterLinks(content) };
+        return { ...scanReferences(content), sections: scanTables(content), headings: scanHeadings(content), frontmatterLinks: scanFrontmatterLinks(content) };
       },
       getFirstLinkpathDest: resolve,
     },

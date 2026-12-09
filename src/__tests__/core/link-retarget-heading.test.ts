@@ -6,6 +6,7 @@ import {
   applyEditsToText,
   countFrontmatterLinksTo,
   countTextLinksTo,
+  applySourcesEditsToText,
 } from '../../core/link-retarget';
 import { createFakeLinkVault } from '../__support__/link-vault';
 
@@ -228,7 +229,11 @@ describe('countFrontmatterLinksTo (finding 3)', () => {
       'Notes/Gamma.md': '---\nup: "[[Beta]]"\nsources:\n  - "[[Beta]]"\n---\nBody [[Beta]].\n',
       'Notes/Delta.md': '---\nup: "[[Other]]"\n---\n',
     });
-    expect(countFrontmatterLinksTo(fake, FROM)).toEqual({ count: 2, files: ['Notes/Gamma.md', TO] });
+    expect(countFrontmatterLinksTo(fake, FROM)).toEqual({
+      count: 2,
+      files: ['Notes/Gamma.md', TO],
+      byFile: new Map([[TO, 1], ['Notes/Gamma.md', 1]]),
+    });
   });
 });
 
@@ -268,5 +273,24 @@ describe('countTextLinksTo (round 4, finding 2)', () => {
       '```', '[[Beta]]', '```', '',
     ].join('\n');
     expect(countTextLinksTo(fake.metadataCache, text, TO, FROM)).toBe(5);
+  });
+});
+
+describe('review round 6 (minors)', () => {
+  it('countTextLinksTo skips multi-backtick code spans and %% comments', () => {
+    const fake = createFakeLinkVault({ [FROM]: '# Beta\n', [TO]: '# Alpha\n' });
+    const text = [
+      'Not ``[[Beta]]``, not ``` a ` [[Beta]] ```, not %%[[Beta]]%%.',
+      '%%', 'a block comment with [[Beta]]', '%%',
+      'But this one counts: [[Beta]].',
+    ].join('\n');
+    expect(countTextLinksTo(fake.metadataCache, text, TO, FROM)).toBe(1);
+  });
+
+  it('applySourcesEditsToText reads past a comment line at column 0 inside sources:', () => {
+    const text = '---\nsources:\n  - "[[Gamma]]"\n# a note\n  - "[[Beta]]"\ntags: []\n---\nBody.\n';
+    const out = applySourcesEditsToText(text, [{ file: { path: 'n.md' }, original: '[[Beta]]', replacement: '[[Alpha]]' }]);
+    expect(out.stale).toBe(0);
+    expect(out.text).toBe('---\nsources:\n  - "[[Gamma]]"\n# a note\n  - "[[Alpha]]"\ntags: []\n---\nBody.\n');
   });
 });

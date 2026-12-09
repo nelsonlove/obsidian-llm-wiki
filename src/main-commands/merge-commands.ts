@@ -5,7 +5,7 @@
 // shows the preview, applies the plan, and then updates the index and the log.
 // The UI is passed in as callbacks so the flow can be tested without Obsidian.
 
-import { Notice, TFile } from 'obsidian';
+import { Notice, TFile, stripHeading } from 'obsidian';
 import type { Plugin } from 'obsidian';
 import { getText } from '../core/i18n';
 import { localDateStamp } from '../core/format';
@@ -25,6 +25,8 @@ import type { LLMWikiSettings, WikiPageRef } from '../types';
 export interface MergeEngine {
   isIngesting(): boolean;
   isLintRunning(): boolean;
+  /** True while "Save to wiki" runs: it reads pages, calls the LLM, then writes them. */
+  isSavingConversation(): boolean;
   isMerging(): boolean;
   /** The wiki folder the write gate uses. */
   getWikiFolder(): string;
@@ -61,7 +63,7 @@ const fill = (template: string, values: Record<string, string | number>): string
 const shortName = (path: string): string => path.replace(/\.md$/, '');
 
 const isBusy = (engine: MergeEngine): boolean =>
-  engine.isIngesting() || engine.isLintRunning() || engine.isMerging();
+  engine.isIngesting() || engine.isLintRunning() || engine.isSavingConversation() || engine.isMerging();
 
 /** The text that says why a merge cannot run: the links that block it and where they are. */
 export function blockedText(lang: string, source: string, count: number, files: readonly string[]): string {
@@ -152,6 +154,9 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     deleteFile: p => engine.deleteFile(p),
     beforeWrite: p => { engine.notifyExternalWrite(p); },
     isIndexed: f => cacheIsCurrent(host.app.metadataCache, f),
+    // Obsidian's own key for a `#heading` link, so a heading it would take
+    // for the new section counts as a collision.
+    headingKey: h => stripHeading(h).toLowerCase(),
   };
   const labels = getSectionLabels(host.settings);
 

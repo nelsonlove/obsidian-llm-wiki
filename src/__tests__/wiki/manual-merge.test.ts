@@ -997,3 +997,138 @@ describe('review round 5', () => {
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta#Deeper]] and [[Alpha#Deep]].\n');
   });
 });
+
+describe('review round 6: headings come from the metadata cache', () => {
+  it('reads a heading with a closing # run as Obsidian does, so the collision is seen (finding 2)', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n## Beta ##\n\nOld.\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+    });
+    const p = await plan(deps);
+    expect(p.collision).toBe(true);
+    expect(p.sectionName).toBe('Beta (merged)');
+  });
+
+  it('sees a setext heading in the target, and demotes one in the source', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\nBeta\n----\n\nOld.\n',
+      [SRC]: '# Beta\n\nIntro.\n\nHistory\n-------\n\nOld days.\n',
+    });
+    const p = await plan(deps);
+    expect(p.collision).toBe(true);
+    expect(p.mergedContent).toContain('## Beta (merged)\n\nIntro.\n\n### History\n\nOld days.\n');
+    // The target's own setext section is kept as written.
+    expect(p.mergedContent).toContain('Beta\n----\n\nOld.\n');
+  });
+
+  it('drops a setext H1 of the source', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: 'Beta\n====\n\nText.\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('## Beta\n\nText.\n');
+    expect(p.mergedContent).not.toContain('====');
+  });
+
+  it('does not take a # line for a heading inside a fence that holds another fence marker', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\n~~~\n```\n## Not a heading\n~~~\n\n## Real\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('~~~\n```\n## Not a heading\n~~~\n\n### Real\n');
+  });
+
+  it('keeps an indented heading and a closing # run when it demotes', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\n  ## History ##\n\nOld.\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('### History ##\n\nOld.\n');
+  });
+
+  it('keeps a heading inside a callout in its callout: it moves down, and neither is dropped nor splits the page', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n> [!note]\n> ## Quoted\n> text\n\nAfter.\n\n## Related Entities\n\n- [[Gamma]]\n',
+      [SRC]: '> [!info]\n> # Boxed\n> ## Inner\n\n# Beta\n\nText.\n',
+      'wiki/entities/Gamma.md': '# Gamma\n',
+    });
+    const p = await plan(deps);
+    const body = p.mergedContent.slice(p.mergedContent.indexOf('# Alpha'));
+    expect(body).toBe([
+      '# Alpha', '',
+      '> [!note]', '> ## Quoted', '> text', '',
+      'After.', '',
+      '## Beta', '',
+      // The blank lines on both sides of the dropped `# Beta` stay.
+      '> [!info]', '> ### Boxed', '> ### Inner', '', '',
+      'Text.', '',
+      '## Related Entities', '',
+      '- [[Gamma]]', '',
+    ].join('\n'));
+  });
+
+  it('compares headings with the host\'s own key, so punctuation Obsidian ignores is a collision', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n## Beta!\n\nOld.\n',
+      [SRC]: '# Beta\n\nText.\n',
+    });
+    const headingKey = (s: string): string => s.replace(/[!:.,]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    const p = await plan({ ...deps, headingKey });
+    expect(p.collision).toBe(true);
+  });
+
+  it('moves a sub-heading of a source relation section into the body, not into the list (minor)', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n\n## Related Entities\n\n- [[Gamma]]\n',
+      [SRC]: '# Beta\n\nText.\n\n## Related Entities\n\n- [[Delta]]\n\n### Notes on them\n\nSome prose.\n',
+      'wiki/entities/Gamma.md': '# Gamma\n',
+      'wiki/entities/Delta.md': '# Delta\n',
+    });
+    const p = await plan(deps);
+    expect(p.mergedContent).toContain('## Beta\n\nText.\n\n#### Notes on them\n\nSome prose.\n\n## Related Entities\n\n- [[Gamma]]\n- [[Delta]]\n');
+  });
+
+  it('counts a property link of the target to the source once (minor)', async () => {
+    const { deps } = setup({
+      [TGT]: '---\nup: "[[Beta]]"\n---\n# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+    });
+    const p = await plan(deps);
+    expect(p.blockedLinks).toBe(1);
+    expect(p.blockedFiles).toEqual([TGT]);
+  });
+
+  it('reads the text of a note whose cache entry is not there yet, and blocks on its link (own review)', async () => {
+    const { deps, fake, deleted } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nText.\n',
+      'Notes/Gamma.md': 'See [[Beta]].\n',
+      'Notes/Delta.md': 'Nothing here.\n',
+    });
+    // Obsidian has the file's record but has not parsed it yet: no cache object.
+    const getFileCache = fake.metadataCache.getFileCache;
+    deps.metadataCache = {
+      ...fake.metadataCache,
+      getFileCache: f => (f.path.startsWith('Notes/') ? null : getFileCache(f)),
+    };
+    const p = await plan(deps);
+    expect(p.blockedLinks).toBe(1);
+    expect(p.blockedFiles).toEqual(['Notes/Gamma.md']);
+    const result = await applyManualMerge(deps, p);
+    expect(result.status).toBe('not-merged');
+    expect(deleted).toEqual([]);
+  });
+
+  it('does not block on a link to the source inside a double-backtick span or a comment (minor)', async () => {
+    const { deps } = setup({
+      [TGT]: '# Alpha\n',
+      [SRC]: '# Beta\n\nWrite ``[[Beta]]`` to link here. %%draft: [[Beta]]%%\n',
+    });
+    const p = await plan(deps);
+    expect(p.blockedLinks).toBe(0);
+  });
+});

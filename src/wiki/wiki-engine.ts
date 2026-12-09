@@ -2928,8 +2928,25 @@ export class WikiEngine {
 
   // ---- Conversation ingestion delegation ----
 
+  /** Fork: "Save to wiki" runs in progress. It holds no ingest controller, so it is counted here. */
+  private conversationSaves = 0;
+
+  /** Fork: true while a conversation is being saved to the wiki. A manual merge refuses to start then. */
+  isSavingConversation(): boolean {
+    return this.conversationSaves > 0;
+  }
+
   async ingestConversation(history: ConversationHistory): Promise<IngestReport> {
-    return this.conversationIngestor.ingestConversation(history);
+    // Fork: the save reads pages, calls the LLM, then writes them. A manual
+    // merge in between would be overwritten from the old read. The count goes
+    // up before the wait, so a new merge refuses while this one waits.
+    this.conversationSaves++;
+    try {
+      await this.waitForMerge();
+      return await this.conversationIngestor.ingestConversation(history);
+    } finally {
+      this.conversationSaves--;
+    }
   }
 
   formatConversation(history: ConversationHistory): string {

@@ -26,6 +26,7 @@ function setup(opts: { busy?: boolean; files?: Record<string, string>; pages?: s
   const engine: MergeEngine & { getLLMClient: ReturnType<typeof vi.fn> } = {
     isIngesting: () => !!opts.busy,
     isLintRunning: () => false,
+    isSavingConversation: () => false,
     isMerging: () => lock.isHeld(),
     getWikiFolder: () => 'wiki',
     isWikiContentPage: (p: string) => ['entities', 'concepts', 'sources'].some(d => p.startsWith(`wiki/${d}/`)),
@@ -103,6 +104,25 @@ describe('mergePageInto', () => {
     const u = ui(true);
     await mergePageInto(host, SRC, u);
     expect(u.pickTarget).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual(['Wait until the current ingest, lint or merge finishes.']);
+  });
+
+  it('refuses while a conversation is being saved to the wiki (round 6, finding 1)', async () => {
+    const { engine, host, notices, ui } = setup();
+    engine.isSavingConversation = () => true;
+    const u = ui(true);
+    await mergePageInto(host, SRC, u);
+    expect(u.pickTarget).not.toHaveBeenCalled();
+    expect(engine.writeMergedPage).not.toHaveBeenCalled();
+    expect(notices).toEqual(['Wait until the current ingest, lint or merge finishes.']);
+  });
+
+  it('refuses when a conversation save starts while the preview is open (round 6, finding 1)', async () => {
+    const { engine, host, notices, ui } = setup();
+    const u = ui(true);
+    u.confirm = vi.fn(async () => { engine.isSavingConversation = () => true; return true; });
+    await mergePageInto(host, SRC, u);
     expect(engine.writeMergedPage).not.toHaveBeenCalled();
     expect(notices).toEqual(['Wait until the current ingest, lint or merge finishes.']);
   });

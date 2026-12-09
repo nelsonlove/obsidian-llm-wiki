@@ -71,6 +71,12 @@ export interface ManualMergeDeps extends RetargetDeps {
    * watcher does not queue it for a re-ingest.
    */
   beforeWrite?(path: string): void;
+  /**
+   * The key Obsidian compares two headings by when it resolves a `#heading`
+   * link (the host passes its `stripHeading`, lowercased). Without it,
+   * headings are compared trimmed and lowercased.
+   */
+  headingKey?(heading: string): string;
 }
 
 /** The localized headings of the plugin's own relation sections. */
@@ -169,8 +175,6 @@ export interface ManualMergeResult {
 type RelationKind = 'relatedEntities' | 'relatedConcepts' | 'mentionsInSource';
 const RELATION_KINDS: RelationKind[] = ['relatedEntities', 'relatedConcepts', 'mentionsInSource'];
 
-const FENCE_RE = /^\s*(```|~~~)/;
-const HEADING_RE = /^(#{1,6})[ \t]+(.+?)[ \t]*$/;
 /** A top-level `key:`: double-quoted, single-quoted, or plain (no `:` or `#` in it). */
 const TOP_KEY_RE = /^(?:"([^"]*)"|'([^']*)'|([^\s"'#:][^:#]*?))[ \t]*:(?=\s|$)/;
 
@@ -197,29 +201,17 @@ export async function planManualMerge(
   }
 
   const sourceTitle = titleOf(sourcePath);
+  const key = deps.headingKey ? (s: string): string => deps.headingKey?.(s) ?? norm(s) : norm;
   const relationLabels = new Map<string, RelationKind>(
-    RELATION_KINDS.map(k => [norm(labels[k]), k])
+    RELATION_KINDS.map(k => [key(labels[k]), k])
   );
 
   // Headings decide the section name, and the section name decides every
-  // rewritten link, so they are read first. CRLF is folded here and after the
-  // in-memory link edits, which use the cache's offsets into the raw text.
-  const targetHeadings = headingsOf(splitFrontmatter(toLf(targetOriginal)).body).map(h => h.text);
-  const sourceScan = headingsOf(splitFrontmatter(toLf(sourceOriginal)).body);
-  const firstH1 = sourceScan.findIndex(h => h.level === 1);
-  const sourceH1 = firstH1 >= 0 ? sourceScan[firstH1].text : null;
-  const movedHeadings = sourceScan.filter((h, i) => i !== firstH1 && !(h.level === 2 && relationLabels.has(norm(h.text))));
-  const nestedSourceHeadings = movedHeadings.map(h => h.text);
-
-  // Only the section name itself must be unique: a nested heading that the
-  // target also has is reached through a nested anchor (`#Section#Notes`).
-  const targetKeys = new Set(targetHeadings.map(norm));
-  const collision = targetKeys.has(norm(sourceTitle));
-  const sectionName = collision ? uniqueMergedName(sourceTitle, targetKeys) : sourceTitle;
-
-  const mapSubpath = subpathMapper({
-    sourceH1, nestedSourceHeadings, relationLabels, targetKeys, sectionName, flatten: headingsCollapse(movedHeadings),
-  });
+  // rewritten link, so they are read first, from the metadata cache (see
+  // `cachedHeadings`).
+  const targetHeads = cachedHeadings(deps, targetPath, targetOriginal);
+  const sourceHeads = cachedHeadings(deps, sourcePath, sourceOriginal);
+  const { collision, sectionName, mapSubpath } = planSection(sourceTitle, sourceHeads, targetHeads, relationLabels, key);
 
   // Links inside the two pages, rewritten in memory from the current cache:
   // the target's links to the source, and the source's links to itself,
@@ -249,16 +241,18 @@ export async function planManualMerge(
       else if (replacement !== r.ref.original) edits.push(r.editTo(replacement, tableVariant(r.ref, spec, replacement)));
     }
     const result = applyEditsToText(text, edits);
-    return { text: toLf(result.text), stale: result.stale + unparsed };
+    // The headings are found by line, so a link edit must not move a line.
+    const moved = lineCount(result.text) !== lineCount(text) ? 1 : 0;
+    return { text: toLf(result.text), stale: result.stale + unparsed + moved };
   };
   const targetEdited = rewriteInternal(targetOriginal, targetPath);
   const sourceEdited = rewriteInternal(sourceOriginal, sourcePath,
-    sourceBodyLinks(deps, sourcePath, targetPath, relationSectionTest(sourceOriginal, relationLabels)));
+    sourceBodyLinks(deps, sourcePath, targetPath, relationSectionTest(sourceOriginal, sourceHeads, relationLabels, key)));
 
   // Body.
   const target = splitFrontmatter(targetEdited.text);
   const source = splitFrontmatter(sourceEdited.text);
-  const prepared = prepareSourceBody(source.body, relationLabels);
+  const prepared = prepareSourceBody(source.body, byBodyLine(sourceEdited.text, source.body, sourceHeads), relationLabels, key);
   const isSelf = (linkpath: string, from: string): boolean => {
     if (!linkpath) return true;
     const dest = deps.metadataCache.getFirstLinkpathDest(linkpath, from)?.path;
@@ -275,6 +269,8 @@ export async function planManualMerge(
   };
   const body = mergeBodies(target.body, prepared, {
     sectionName,
+    headingAt: byBodyLine(targetEdited.text, target.body, targetHeads),
+    key,
     relationLabels,
     labels,
     keyOfTarget: (item, kind) => keyOf(item, kind, targetPath),
@@ -293,12 +289,14 @@ export async function planManualMerge(
   // The in-memory rewrite finds links through the cache. The merged text
   // itself is the guarantee: a link to the source still in it (one the cache
   // did not know, one an edit missed) would go dead with the trash.
-  const leftInMerged = countTextLinksTo(deps.metadataCache, mergedContent, targetPath, sourcePath);
+  const inMerged = countTextLinksTo(deps.metadataCache, mergedContent, targetPath, sourcePath);
 
   const retarget: HeadingRetargetOptions = { section: sectionName, sourceTitle, skipPaths: new Set([targetPath]), mapSubpath };
   const rewriteSourcesLinks = input.rewriteSourcesLinks === true;
   const other = planOtherFiles(deps, sourcePath, targetPath, retarget, rewriteSourcesLinks);
   const { linkEdits, sourcesEdits, otherFiles, propertyLinks, blockedFiles } = other;
+  // `propertyLinks` already counts the target's own property links to the source.
+  const leftInMerged = Math.max(0, inMerged - (propertyLinks.byFile.get(targetPath) ?? 0));
   // A missed edit stays in the merged text, so it is counted once.
   const internalStale = Math.max(targetEdited.stale + sourceEdited.stale, leftInMerged) + other.unhandled;
   if (targetEdited.stale > 0 || leftInMerged > 0) blockedFiles.add(targetPath);
@@ -328,6 +326,32 @@ export async function planManualMerge(
   };
 }
 
+/** The name of the new section, and the map from the source's anchors to the merged page's. */
+function planSection(
+  sourceTitle: string,
+  sourceHeads: readonly HeadingLine[],
+  targetHeads: readonly HeadingLine[],
+  relationLabels: ReadonlyMap<string, RelationKind>,
+  key: (heading: string) => string
+): { collision: boolean; sectionName: string; mapSubpath: (subpath: string) => string } {
+  const firstH1 = sourceHeads.findIndex(h => h.alone && h.level === 1);
+  const sourceH1 = firstH1 >= 0 ? sourceHeads[firstH1].text : null;
+  const movedHeadings = sourceHeads.filter((h, i) =>
+    i !== firstH1 && !(h.alone && h.level === 2 && relationLabels.has(key(h.text))));
+  const nestedSourceHeadings = movedHeadings.map(h => h.text);
+
+  // Only the section name itself must be unique: a nested heading that the
+  // target also has is reached through a nested anchor (`#Section#Notes`).
+  const targetKeys = new Set(targetHeads.map(h => key(h.text)));
+  const collision = targetKeys.has(key(sourceTitle));
+  const sectionName = collision ? uniqueMergedName(sourceTitle, targetKeys, key) : sourceTitle;
+
+  const mapSubpath = subpathMapper({
+    sourceH1, nestedSourceHeadings, relationLabels, targetKeys, sectionName, flatten: headingsCollapse(movedHeadings), key,
+  });
+  return { collision, sectionName, mapSubpath };
+}
+
 /** Map a `#subpath` of the source to the anchor it has in the merged page. */
 function subpathMapper(o: {
   sourceH1: string | null;
@@ -337,21 +361,24 @@ function subpathMapper(o: {
   sectionName: string;
   /** Two source heading levels land on one level in the merged page. */
   flatten: boolean;
+  /** The key two headings are compared by. */
+  key: (heading: string) => string;
 }): (subpath: string) => string {
+  const { key } = o;
   return subpath => {
     if (subpath.startsWith('#^')) return subpath;
     const parts = subpath.slice(1).split('#');
     const first = parts[0];
     // Relation sections are merged into the target's own top-level sections.
-    if (o.relationLabels.has(norm(first))) return subpath;
+    if (o.relationLabels.has(key(first))) return subpath;
     // A nested anchor through headings that now share a level no longer
     // resolves; the last heading, under the new section, does.
     if (o.flatten && parts.length > 1) return `#${o.sectionName}#${parts[parts.length - 1]}`;
-    if (o.sourceH1 !== null && norm(first) === norm(o.sourceH1) && !o.nestedSourceHeadings.some(h => norm(h) === norm(first))) {
+    if (o.sourceH1 !== null && key(first) === key(o.sourceH1) && !o.nestedSourceHeadings.some(h => key(h) === key(first))) {
       // The source's H1 is dropped; its anchor is now the new section.
       return `#${o.sectionName}${subpath.slice(1 + first.length)}`;
     }
-    return o.targetKeys.has(norm(first)) ? `#${o.sectionName}${subpath}` : subpath;
+    return o.targetKeys.has(key(first)) ? `#${o.sectionName}${subpath}` : subpath;
   };
 }
 
@@ -385,7 +412,7 @@ function planOtherFiles(
   sourcesEdits: SourcesEdit[];
   otherFiles: string[];
   unhandled: number;
-  propertyLinks: { count: number; files: string[] };
+  propertyLinks: { count: number; files: string[]; byFile: Map<string, number> };
   blockedFiles: Set<string>;
 } {
   const body = planHeadingRetarget(deps, sourcePath, targetPath, retarget);
@@ -419,9 +446,10 @@ function entryNamesEither(deps: ManualMergeDeps, sourcePath: string, targetPath:
  *
  * - in a canvas: a file node for the source, or a link in a text node. A
  *   canvas is not rewritten; its links are counted and block the merge.
- * - in a note the cache has not indexed as it is now: its text is read, and
- *   a link to the source in it blocks the merge until Obsidian catches up.
- *   The source and the target themselves must be indexed.
+ * - in a note the cache has not indexed as it is now, or has no entry for
+ *   yet: its text is read, and a link to the source in it blocks the merge
+ *   until Obsidian catches up. The source and the target themselves must be
+ *   indexed.
  * - in `sources:`: an entry the cache reports but the text step cannot
  *   rewrite in the file as it is now (a form it does not know). The cache
  *   gives these entries no offsets, so the text is the check.
@@ -446,13 +474,19 @@ async function linksOutsideTheCache(
     const text = await deps.tryReadFile(file.path);
     if (text !== null) add(file.path, canvasLinksTo(deps, text, file.path, sourcePath));
   }
-  if (deps.isIndexed) {
-    for (const file of deps.vault.getMarkdownFiles()) {
-      if (deps.isIndexed(file)) continue;
-      if (file.path === sourcePath || file.path === targetPath) { add(file.path, 1); continue; }
-      const text = await deps.tryReadFile(file.path);
-      if (text !== null) add(file.path, countTextLinksTo(deps.metadataCache, text, file.path, sourcePath));
+  for (const file of deps.vault.getMarkdownFiles()) {
+    // No cache object is "not parsed yet" too: Obsidian records a changed
+    // file first and parses it after, and the link passes read such a file
+    // as one with no links.
+    const indexed = deps.isIndexed?.(file) ?? true;
+    if (indexed && deps.metadataCache.getFileCache(file) !== null) continue;
+    if (file.path === sourcePath || file.path === targetPath) {
+      // With no cache object, the in-memory pass already counts the page.
+      if (!indexed) add(file.path, 1);
+      continue;
     }
+    const text = await deps.tryReadFile(file.path);
+    if (text !== null) add(file.path, countTextLinksTo(deps.metadataCache, text, file.path, sourcePath));
   }
   return { count, files: [...files].sort() };
 }
@@ -493,24 +527,26 @@ function sourceBodyLinks(
 
 /**
  * A test for "this offset of `text` lies in one of the plugin's relation
- * sections" (a level-2 heading with a relation label, up to the next heading
- * of level 1 or 2). Their items are merged by link, so they are left alone.
+ * sections" (a level-2 heading with a relation label, up to the next
+ * heading). Their items are merged by link, so they are left alone.
+ * `headings` holds the page's headings by line of `text`.
  */
-function relationSectionTest(text: string, relationLabels: ReadonlyMap<string, RelationKind>): (offset: number) => boolean {
+function relationSectionTest(
+  text: string,
+  headings: readonly HeadingLine[],
+  relationLabels: ReadonlyMap<string, RelationKind>,
+  key: (heading: string) => string
+): (offset: number) => boolean {
+  const lineStarts: number[] = [0];
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1);
+  const startOf = (line: number): number => lineStarts[line] ?? text.length;
   const ranges: Array<[number, number]> = [];
-  let open: number | null = null;
-  let inFence = false;
-  let offset = 0;
-  for (const line of text.split('\n')) {
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    const m = inFence ? null : HEADING_RE.exec(line.replace(/\r$/, ''));
-    if (m && m[1].length <= 2) {
-      if (open !== null) ranges.push([open, offset]);
-      open = m[1].length === 2 && relationLabels.has(norm(m[2])) ? offset : null;
-    }
-    offset += line.length + 1;
-  }
-  if (open !== null) ranges.push([open, text.length]);
+  const alone = headings.filter(h => h.alone);
+  alone.forEach((h, i) => {
+    if (h.level !== 2 || !relationLabels.has(key(h.text))) return;
+    const next = alone[i + 1];
+    ranges.push([startOf(h.line), next ? startOf(next.line) : text.length]);
+  });
   return at => ranges.some(([start, end]) => at >= start && at < end);
 }
 
@@ -726,24 +762,89 @@ function splitFrontmatter(content: string): { block: string | null; body: string
   return { block: m[0].replace(/\n$/, ''), body: content.slice(m[0].length) };
 }
 
-interface HeadingLine { level: number; text: string }
+/**
+ * A heading as the metadata cache reports it. `line` to `endLine` are lines
+ * of the whole file. `alone` is false for a heading inside a quote, a callout
+ * or a list item: a link can still address it, but it is part of that block,
+ * so it neither starts nor ends a section of the page.
+ */
+interface HeadingLine { level: number; text: string; line: number; endLine: number; alone: boolean }
 
-/** ATX headings outside fenced code blocks. */
-function headingsOf(body: string): HeadingLine[] {
-  const out: HeadingLine[] = [];
-  let inFence = false;
-  for (const line of body.split('\n')) {
-    if (FENCE_RE.test(line)) { inFence = !inFence; continue; }
-    if (inFence) continue;
-    const m = HEADING_RE.exec(line);
-    if (m) out.push({ level: m[1].length, text: m[2] });
+const lineCount = (text: string): number => text.split('\n').length;
+
+/**
+ * The headings of a page as Obsidian parsed them, in document order, with
+ * `content` the page's text. The cache holds the parse Obsidian resolves a
+ * `#heading` link with, so the collision test and the anchors agree with it
+ * for every heading form (a closing `#` run, a setext heading, a fence inside
+ * a fence); the text is not scanned for headings. Both pages must be indexed
+ * as they are now, which `linksOutsideTheCache` checks. Empty when the page
+ * has no cache entry: the link pass counts that page as stale, so the merge
+ * is refused anyway.
+ */
+function cachedHeadings(deps: ManualMergeDeps, path: string, content: string): HeadingLine[] {
+  const file = deps.vault.getMarkdownFiles().find(f => f.path === path);
+  const cache = file ? deps.metadataCache.getFileCache(file) : null;
+  const lines = toLf(content).split('\n');
+  return (cache?.headings ?? [])
+    .map(h => ({ level: h.level, text: h.heading, line: h.position.start.line, endLine: h.position.end.line }))
+    .filter(h => h.line < lines.length)
+    .map(h => ({ ...h, alone: standsAlone(lines, h.line, h.endLine) }))
+    .sort((a, b) => a.line - b.line);
+}
+
+/**
+ * The headings of a page keyed by line of `body`, where `body` is `content`
+ * without its frontmatter. The link edits keep every line where it was, so
+ * the cache's lines still hold in the edited text.
+ */
+function byBodyLine(content: string, body: string, headings: readonly HeadingLine[]): Map<number, HeadingLine> {
+  const skipped = lineCount(content.slice(0, content.length - body.length)) - 1;
+  const lines = body.split('\n');
+  const out = new Map<number, HeadingLine>();
+  for (const h of headings) {
+    const at = h.line - skipped;
+    // A blank line is no heading: the cache was not of this text.
+    if (at >= 0 && at < lines.length && lines[at].trim() !== '') out.set(at, { ...h, line: at, endLine: h.endLine - skipped });
   }
   return out;
 }
 
-function uniqueMergedName(title: string, taken: ReadonlySet<string>): string {
+/** The markers of a quote, a callout or a list item at the start of a line. */
+const CONTAINER_RE = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d+[.)](?=[ \t])))+[ \t]*/;
+
+/**
+ * True for a heading that stands on its own line(s), `at` to `endLine`: an
+ * ATX heading at the start of its line, or a setext heading (text over
+ * `===` or `---`) outside a quote, a callout and a list item.
+ */
+function standsAlone(lines: readonly string[], at: number, endLine: number): boolean {
+  if (/^ {0,3}#{1,6}(?=[ \t\r]|$)/.test(lines[at])) return true;
+  return endLine > at && !lines.slice(at, endLine + 1).some(l => CONTAINER_RE.test(l));
+}
+
+/**
+ * Write the heading on line `at` again at `level`. An ATX heading keeps
+ * everything around its `#` run as written, the markers of a quote or list
+ * item before it included. A setext heading that stands alone (lines `at`
+ * to `h.endLine`) becomes an ATX one. Null when the line holds neither: it
+ * is then kept as written.
+ */
+function atLevel(lines: readonly string[], at: number, h: HeadingLine, level: number): string | null {
+  const hashes = '#'.repeat(level);
+  const line = lines[at];
+  const atx = /^ {0,3}#{1,6}(?=[ \t]|$)/.exec(line);
+  if (atx) return `${hashes}${line.slice(atx[0].length)}`;
+  const container = CONTAINER_RE.exec(line);
+  const nested = container ? /^#{1,6}(?=[ \t]|$)/.exec(line.slice(container[0].length)) : null;
+  if (container && nested) return `${container[0]}${hashes}${line.slice(container[0].length + nested[0].length)}`;
+  if (!h.alone || h.endLine <= at) return null;
+  return `${hashes} ${lines.slice(at, h.endLine).map(l => l.trim()).join(' ')}`;
+}
+
+function uniqueMergedName(title: string, taken: ReadonlySet<string>, key: (heading: string) => string): string {
   let name = `${title} (merged)`;
-  for (let n = 2; taken.has(norm(name)); n++) name = `${title} (merged ${n})`;
+  for (let n = 2; taken.has(key(name)); n++) name = `${title} (merged ${n})`;
   return name;
 }
 
@@ -756,13 +857,19 @@ interface PreparedSource {
 /**
  * Drop the source's first H1, take its relation sections out, and move every
  * other heading down one level (clamped at H6). A later H1 goes to H3, like
- * an H2, so it stays under the new `## Section` instead of ending it. Fenced
- * code is left alone.
+ * an H2, so it stays under the new `## Section` instead of ending it. A
+ * relation section ends at the next heading of any level, so a sub-heading
+ * in it moves with the body and is not read as a list item. `headingAt`
+ * holds the headings by line of `body`; no other line is a heading.
  */
-function prepareSourceBody(body: string, relationLabels: ReadonlyMap<string, RelationKind>): PreparedSource {
+function prepareSourceBody(
+  body: string,
+  headingAt: ReadonlyMap<number, HeadingLine>,
+  relationLabels: ReadonlyMap<string, RelationKind>,
+  key: (heading: string) => string
+): PreparedSource {
   const lines: string[] = [];
   const relations = new Map<RelationKind, string[]>();
-  let inFence = false;
   let droppedH1 = false;
   let inRelation: RelationKind | null = null;
   let relationLines: string[] = [];
@@ -774,19 +881,27 @@ function prepareSourceBody(body: string, relationLabels: ReadonlyMap<string, Rel
     relationLines = [];
   };
 
-  for (const line of body.split('\n')) {
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    const m = !inFence && !FENCE_RE.test(line) ? HEADING_RE.exec(line) : null;
-    if (m) {
-      const level = m[1].length;
-      if (inRelation && level <= 2) closeRelation();
-      if (level === 1 && !droppedH1) { droppedH1 = true; continue; }
-      const kind = level === 2 ? relationLabels.get(norm(m[2])) : undefined;
-      if (kind) { inRelation = kind; continue; }
-      if (!inRelation) { lines.push(`${'#'.repeat(mergedLevel(level))} ${m[2]}`); continue; }
+  const all = body.split('\n');
+  for (let i = 0; i < all.length; i++) {
+    const h = headingAt.get(i);
+    if (h && h.alone) {
+      closeRelation();
+      const kind = h.level === 2 ? relationLabels.get(key(h.text)) : undefined;
+      if (h.level === 1 && !droppedH1) droppedH1 = true;
+      else if (kind) inRelation = kind;
+      else lines.push(atLevel(all, i, h, mergedLevel(h.level)) ?? all[i]);
+      // A setext heading's underline belongs to the heading.
+      i = Math.max(i, h.endLine);
+      continue;
     }
-    if (inRelation) relationLines.push(line);
-    else lines.push(line);
+    // A heading inside a quote or a list item moves down with the others,
+    // in its place; it does not end a relation section.
+    if (h && !inRelation) {
+      lines.push(atLevel(all, i, h, mergedLevel(h.level)) ?? all[i]);
+      continue;
+    }
+    if (inRelation) relationLines.push(all[i]);
+    else lines.push(all[i]);
   }
   closeRelation();
   return { lines: trimBlankEdges(lines), relations };
@@ -819,24 +934,27 @@ interface Block {
   lines: string[];
 }
 
-/** Split a body at its H2 headings outside fenced code. */
-function blocksOf(body: string, relationLabels: ReadonlyMap<string, RelationKind>): Block[] {
+/** Split a body at its H2 headings, which `headingAt` holds by line. Every line is kept as written. */
+function blocksOf(
+  body: string,
+  headingAt: ReadonlyMap<number, HeadingLine>,
+  relationLabels: ReadonlyMap<string, RelationKind>,
+  key: (heading: string) => string
+): Block[] {
   const blocks: Block[] = [{ heading: null, lines: [] }];
-  let inFence = false;
-  for (const line of body.split('\n')) {
-    if (FENCE_RE.test(line)) inFence = !inFence;
-    const m = !inFence && !FENCE_RE.test(line) ? HEADING_RE.exec(line) : null;
-    if (m && m[1].length === 2) {
-      blocks.push({ heading: line, kind: relationLabels.get(norm(m[2])), lines: [] });
-      continue;
-    }
-    blocks[blocks.length - 1].lines.push(line);
-  }
+  body.split('\n').forEach((line, i) => {
+    const h = headingAt.get(i);
+    if (h && h.alone && h.level === 2) blocks.push({ heading: line, kind: relationLabels.get(key(h.text)), lines: [] });
+    else blocks[blocks.length - 1].lines.push(line);
+  });
   return blocks;
 }
 
 interface MergeBodyOpts {
   sectionName: string;
+  /** The target's headings by line of its body. */
+  headingAt: ReadonlyMap<number, HeadingLine>;
+  key: (heading: string) => string;
   relationLabels: ReadonlyMap<string, RelationKind>;
   labels: ManualMergeLabels;
   keyOfTarget: (item: string, kind: RelationKind) => string | null;
@@ -848,7 +966,7 @@ interface MergeBodyOpts {
  * relation sections so those stay last, and union the relation items.
  */
 function mergeBodies(targetBody: string, source: PreparedSource, opts: MergeBodyOpts): string {
-  const blocks = blocksOf(targetBody, opts.relationLabels);
+  const blocks = blocksOf(targetBody, opts.headingAt, opts.relationLabels, opts.key);
 
   // In a target relation section only list items change: the target's own
   // items that now link to the merged page itself go, and the source's new
