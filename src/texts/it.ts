@@ -665,6 +665,7 @@ export const IT_TEXTS = {
     mergeDone: '{source} unita in {target}. Link riscritti: {links}.',
     mergeSourceKept: 'Unita in {target}, ma {stale} link non sono stati riscritti, quindi {source} è stata mantenuta.',
     mergeSourceNotDeleted: 'Unita in {target}, ma {source} non è stata spostata nel cestino ({error}).',
+    mergeSourceChangedKept: 'Unita in {target}, ma {source} è cambiata durante l\'unione, quindi è stata mantenuta. {target} contiene già la sezione unita. Copia a mano il testo nuovo, poi elimina {source}. Non eseguire di nuovo l\'unione.',
     mergeFailed: 'Unione non riuscita: {error}',
     mergeBusy: 'Attendi la fine dell\'acquisizione, del controllo o dell\'unione in corso.',
     mergeSourcesPage: '{page} è nella cartella delle fonti. Una pagina fonte registra da dove viene la conoscenza, quindi non viene unita.',

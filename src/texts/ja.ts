@@ -584,6 +584,7 @@ export const JA_TEXTS = {
     mergeDone: '{source} を {target} に統合しました。書き換えたリンク：{links}。',
     mergeSourceKept: '{target} に統合しましたが、{stale} 件のリンクを書き換えられなかったため、{source} は残しました。',
     mergeSourceNotDeleted: '{target} に統合しましたが、{source} をゴミ箱に移動できませんでした（{error}）。',
+    mergeSourceChangedKept: '{target} に統合しましたが、統合中に {source} が変更されたため残しました。{target} には統合したセクションがすでにあります。新しいテキストを手で移してから {source} を削除してください。統合をもう一度実行しないでください。',
     mergeFailed: '統合に失敗しました：{error}',
     mergeBusy: '実行中の取り込み、チェック、または統合が終わるまでお待ちください。',
     mergeSourcesPage: '{page} はソースフォルダーにあります。ソースページは知識の出どころを記録するため、統合しません。',

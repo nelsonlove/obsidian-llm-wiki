@@ -656,6 +656,7 @@ export const ES_TEXTS = {
     mergeDone: '{source} fusionada en {target}. Enlaces reescritos: {links}.',
     mergeSourceKept: 'Fusionada en {target}, pero {stale} enlace(s) no se pudieron reescribir, así que se conserva {source}.',
     mergeSourceNotDeleted: 'Fusionada en {target}, pero {source} no se pudo mover a la papelera ({error}).',
+    mergeSourceChangedKept: 'Fusionada en {target}, pero {source} cambió durante la fusión, así que se conservó. {target} ya contiene la sección fusionada. Copia a mano el texto nuevo y luego borra {source}. No vuelvas a ejecutar la fusión.',
     mergeFailed: 'La fusión falló: {error}',
     mergeBusy: 'Espera a que termine la ingesta, la revisión o la fusión en curso.',
     mergeSourcesPage: '{page} está en la carpeta de fuentes. Una página de fuente registra de dónde vino el conocimiento, así que no se fusiona.',

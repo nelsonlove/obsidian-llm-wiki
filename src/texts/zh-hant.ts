@@ -584,6 +584,7 @@ export const ZH_HANT_TEXTS = {
     mergeDone: '已將 {source} 合併到 {target}。改寫的連結：{links}。',
     mergeSourceKept: '已合併到 {target}，但有 {stale} 個連結無法改寫，因此保留了 {source}。',
     mergeSourceNotDeleted: '已合併到 {target}，但無法將 {source} 移到垃圾桶（{error}）。',
+    mergeSourceChangedKept: '已合併到 {target}，但 {source} 在合併期間被修改，因此保留。{target} 已包含合併的段落。請手動複製新文字，然後刪除 {source}。不要再次執行合併。',
     mergeFailed: '合併失敗：{error}',
     mergeBusy: '請等待目前的攝入、檢查或合併完成。',
     mergeSourcesPage: '{page} 位於來源資料夾。來源頁面記錄知識的出處，因此不會被合併。',

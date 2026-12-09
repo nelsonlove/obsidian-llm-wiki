@@ -608,6 +608,7 @@ export const NL_TEXTS = {
     mergeDone: '{source} samengevoegd in {target}. Herschreven links: {links}.',
     mergeSourceKept: 'Samengevoegd in {target}, maar {stale} link(s) konden niet worden herschreven, dus {source} is bewaard.',
     mergeSourceNotDeleted: 'Samengevoegd in {target}, maar {source} kon niet naar de prullenbak worden verplaatst ({error}).',
+    mergeSourceChangedKept: 'Samengevoegd in {target}, maar {source} is tijdens het samenvoegen gewijzigd en daarom bewaard. {target} bevat de samengevoegde sectie al. Kopieer nieuwe tekst met de hand en verwijder daarna {source}. Voer het samenvoegen niet opnieuw uit.',
     mergeFailed: 'Samenvoegen mislukt: {error}',
     mergeBusy: 'Wacht tot de huidige verwerking, controle of samenvoeging klaar is.',
     mergeSourcesPage: '{page} staat in de bronnenmap. Een bronpagina legt vast waar kennis vandaan komt, dus die wordt niet samengevoegd.',

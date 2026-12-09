@@ -280,7 +280,7 @@ describe('mergePageInto', () => {
     const { engine, fake, host, ui } = setup();
     const saves: string[] = [];
     const leaf = (path: string, text: string) => ({
-      view: { file: { path }, save: vi.fn(async () => { saves.push(path); fake.write(path, text); }) },
+      view: { file: { path }, getViewData: () => text, save: vi.fn(async () => { saves.push(path); fake.write(path, text); }) },
     });
     host.app = {
       ...host.app,
@@ -291,8 +291,83 @@ describe('mergePageInto', () => {
       },
     };
     await mergePageInto(host, SRC, ui(true));
-    expect(saves).toEqual([SRC, SRC]);
+    // Saved once: the editor is clean by the second check (round 10, item 1).
+    expect(saves).toEqual([SRC]);
     expect(engine.writeMergedPage).toHaveBeenCalledWith(TGT, expect.stringContaining('Unsaved text.'), expect.any(String));
+  });
+
+  describe('review round 10', () => {
+    // A cache that has no record for a saved file until Obsidian fires
+    // `changed` for it, a moment after the save.
+    function watched(s: ReturnType<typeof setup>, editorText: Record<string, string>) {
+      const unparsed = new Set<string>();
+      const listeners = new Set<(file: { path: string }) => void>();
+      const saves: string[] = [];
+      s.host.app = {
+        vault: s.fake.vault,
+        metadataCache: {
+          getFirstLinkpathDest: s.fake.metadataCache.getFirstLinkpathDest,
+          getFileCache: (f: { path: string }) => (unparsed.has(f.path) ? null : s.fake.metadataCache.getFileCache(f)),
+          on: (_name: string, cb: (file: { path: string }) => void) => { listeners.add(cb); return cb; },
+          offref: (ref: unknown) => { listeners.delete(ref as (file: { path: string }) => void); },
+        } as unknown as MergeHost['app']['metadataCache'],
+        workspace: {
+          getLeavesOfType: () => Object.entries(editorText).map(([path, text]) => ({
+            view: {
+              file: { path },
+              getViewData: () => text,
+              save: async () => {
+                saves.push(path);
+                s.fake.write(path, text);
+                unparsed.add(path);
+                setTimeout(() => {
+                  unparsed.delete(path);
+                  for (const l of [...listeners]) l({ path });
+                }, 5);
+              },
+            },
+          })),
+        },
+      };
+      return { saves };
+    }
+
+    it('does not save a clean editor, and the merge is not blocked (item 1)', async () => {
+      const s = setup();
+      const { saves } = watched(s, { [SRC]: '# Beta\n\nBeta text.\n', [TGT]: '# Alpha\n\nAlpha text.\n' });
+      const u = s.ui(true);
+      await mergePageInto(s.host, SRC, u);
+      expect(saves).toEqual([]);
+      expect(u.confirm).toHaveBeenCalledWith(expect.objectContaining({ blockedLinks: 0 }));
+      expect(s.notices).toEqual(['Merged wiki/entities/Beta into wiki/entities/Alpha. Links rewritten: 1.']);
+    });
+
+    it('saves a dirty editor, waits for the cache to read it, then plans unblocked (item 1)', async () => {
+      const s = setup();
+      const { saves } = watched(s, { [SRC]: '# Beta\n\nUnsaved text.\n' });
+      const u = s.ui(true);
+      await mergePageInto(s.host, SRC, u);
+      expect(u.confirm).toHaveBeenCalledWith(expect.objectContaining({ blockedLinks: 0 }));
+      expect(saves).toEqual([SRC]);
+      expect(s.engine.writeMergedPage).toHaveBeenCalledWith(TGT, expect.stringContaining('Unsaved text.'), expect.any(String));
+    });
+
+    it('says the target holds the merged section and not to merge again when the source changed after the target write (item 2)', async () => {
+      const { fake, engine, host, notices, ui } = setup();
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const write = engine.writeMergedPage;
+      engine.writeMergedPage = vi.fn(async (p: string, c: string, expected: string) => {
+        await write(p, c, expected);
+        fake.write(SRC, '# Beta\n\nTyped after the write.\n');
+      });
+      await mergePageInto(host, SRC, ui(true));
+      log.mockRestore();
+      expect(engine.deleteFile).not.toHaveBeenCalled();
+      expect(notices).toEqual([
+        'Merged into wiki/entities/Alpha, but wiki/entities/Beta changed during the merge, so it was kept. ' +
+        'wiki/entities/Alpha already holds the merged section. Copy any new text by hand, then delete wiki/entities/Beta. Do not run the merge again.',
+      ]);
+    });
   });
 
   it('names a block id both pages have as the reason the merge is blocked (round 9, finding 3)', async () => {

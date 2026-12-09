@@ -608,6 +608,7 @@ export const PL_TEXTS = {
     mergeDone: 'Scalono {source} z {target}. Przepisane linki: {links}.',
     mergeSourceKept: 'Scalono z {target}, ale nie udało się przepisać {stale} link(ów), więc {source} została zachowana.',
     mergeSourceNotDeleted: 'Scalono z {target}, ale nie udało się przenieść {source} do kosza ({error}).',
+    mergeSourceChangedKept: 'Scalono z {target}, ale {source} zmieniła się w trakcie scalania, więc została zachowana. {target} zawiera już scaloną sekcję. Przenieś nowy tekst ręcznie, a potem usuń {source}. Nie uruchamiaj scalania ponownie.',
     mergeFailed: 'Scalanie nie powiodło się: {error}',
     mergeBusy: 'Poczekaj na zakończenie bieżącego wczytywania, sprawdzania lub scalania.',
     mergeSourcesPage: '{page} jest w folderze źródeł. Strona źródła zapisuje, skąd pochodzi wiedza, więc nie jest scalana.',

@@ -609,6 +609,7 @@ export const EN_TEXTS = {
     mergeDone: 'Merged {source} into {target}. Links rewritten: {links}.',
     mergeSourceKept: 'Merged into {target}, but {stale} link(s) could not be rewritten, so {source} was kept.',
     mergeSourceNotDeleted: 'Merged into {target}, but {source} could not be moved to the trash ({error}).',
+    mergeSourceChangedKept: 'Merged into {target}, but {source} changed during the merge, so it was kept. {target} already holds the merged section. Copy any new text by hand, then delete {source}. Do not run the merge again.',
     mergeFailed: 'Merge failed: {error}',
     mergeBusy: 'Wait until the current ingest, lint or merge finishes.',
     mergeSourcesPage: '{page} is in the sources folder. A source page records where knowledge came from, so it is not merged.',

@@ -587,6 +587,7 @@ export const FR_TEXTS = {
     mergeDone: '{source} fusionné dans {target}. Liens réécrits : {links}.',
     mergeSourceKept: 'Fusionné dans {target}, mais {stale} lien(s) n\'ont pas pu être réécrits, donc {source} est conservé.',
     mergeSourceNotDeleted: 'Fusionné dans {target}, mais {source} n\'a pas pu être mis à la corbeille ({error}).',
+    mergeSourceChangedKept: 'Fusionné dans {target}, mais {source} a changé pendant la fusion, il a donc été conservé. {target} contient déjà la section fusionnée. Copiez le nouveau texte à la main, puis supprimez {source}. Ne relancez pas la fusion.',
     mergeFailed: 'Échec de la fusion : {error}',
     mergeBusy: 'Attendez la fin de l\'ingestion, de la vérification ou de la fusion en cours.',
     mergeSourcesPage: '{page} est dans le dossier des sources. Une page source indique d\'où vient le savoir, elle n\'est donc pas fusionnée.',

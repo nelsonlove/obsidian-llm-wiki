@@ -106,21 +106,59 @@ function reasonText(lang: string, code: MergeFailureCode | undefined, raw: unkno
   return getText(lang, code ? keys[code] : 'mergeReasonOther');
 }
 
+/** How long to wait for Obsidian to read a saved file again before planning anyway. */
+const REINDEX_WAIT_MS = 3000;
+
+type ChangedEvents = {
+  on?(name: 'changed', callback: (file: { path: string }) => unknown): unknown;
+  offref?(ref: unknown): void;
+};
+
 /**
- * Save every open editor that shows one of `paths`, so the merge reads what
- * the user sees. A view without `save`, or a save that throws, is skipped:
- * the merge's own unchanged-since-preview checks still hold.
+ * Save every open editor that shows one of `paths` and holds text the file
+ * does not, so the merge reads what the user sees, then wait for the
+ * metadata cache to read the saved file. A clean editor is not saved: a
+ * save would only make the cache stale. A view without `save` or
+ * `getViewData`, or a save that throws, is skipped, and a wait that runs out
+ * lets the merge go on: its own staleness and unchanged-since-preview checks
+ * still hold.
  */
-async function saveOpenEditors(app: MergeHost['app'], paths: readonly string[]): Promise<void> {
+async function saveOpenEditors(
+  app: MergeHost['app'],
+  read: (path: string) => Promise<string | null>,
+  paths: readonly string[]
+): Promise<void> {
   for (const leaf of app.workspace?.getLeavesOfType('markdown') ?? []) {
-    const view = leaf.view as { file?: { path?: string } | null; save?: () => Promise<void> };
-    if (!view.file?.path || !paths.includes(view.file.path) || typeof view.save !== 'function') continue;
+    const view = leaf.view as { file?: { path?: string } | null; save?: () => Promise<void>; getViewData?: () => string };
+    const path = view.file?.path;
+    if (!path || !paths.includes(path) || typeof view.save !== 'function' || typeof view.getViewData !== 'function') continue;
     try {
+      if (view.getViewData() === (await read(path))) continue;
+      // Listen before the save, so a fast reparse is not missed.
+      const reindexed = waitForReindex(app.metadataCache as ChangedEvents, path);
       await view.save();
+      await reindexed;
     } catch (err) {
       console.error('Manual merge: could not save an open editor', err);
     }
   }
+}
+
+/** Resolves when the cache fires `changed` for `path`, or after REINDEX_WAIT_MS; at once with no events. */
+function waitForReindex(cache: ChangedEvents, path: string): Promise<void> {
+  if (typeof cache.on !== 'function') return Promise.resolve();
+  return new Promise(resolve => {
+    let ref: unknown;
+    const done = (): void => {
+      window.clearTimeout(timer);
+      cache.offref?.(ref);
+      resolve();
+    };
+    const timer = window.setTimeout(done, REINDEX_WAIT_MS);
+    ref = cache.on?.('changed', file => {
+      if (file.path === path) done();
+    });
+  });
 }
 
 /**
@@ -212,8 +250,9 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
   const labels = getSectionLabels(host.settings);
 
   const pair = [sourcePath, target.path];
+  const read = (p: string): Promise<string | null> => engine.tryReadFile(p);
   try {
-    await saveOpenEditors(host.app, pair);
+    await saveOpenEditors(host.app, read, pair);
     const plan = await planManualMerge(deps, {
       sourcePath,
       targetPath: target.path,
@@ -246,8 +285,8 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
     const result = await engine.runMerge(async () => {
       // Typed while the preview was open: saved now, it fails apply's
       // unchanged-since-preview check instead of being lost.
-      await saveOpenEditors(host.app, pair);
-      const r = await applyManualMerge(deps, plan);
+      await saveOpenEditors(host.app, read, pair);
+      const r =await applyManualMerge(deps, plan);
       // Refused before any write: nothing to log or re-index.
       if (r.status !== 'not-merged') await recordMerge(engine, source, targetName, r);
       return r;
@@ -271,7 +310,9 @@ export async function mergePageInto(host: MergeHost, sourcePath: string, ui: Mer
       result.status === 'merged' ? fill(getText(lang, 'mergeDone'), values)
         : result.status === 'source-kept'
           ? fill(getText(lang, result.error ? 'mergePartialFailure' : 'mergeSourceKept'), values)
-          : fill(getText(lang, 'mergeSourceNotDeleted'), values)
+          // The target holds the merged section already: a second merge would add it twice.
+          : result.errorCode === 'changed' ? fill(getText(lang, 'mergeSourceChangedKept'), values)
+            : fill(getText(lang, 'mergeSourceNotDeleted'), values)
     );
   } catch (err) {
     ui.notice(fill(getText(lang, 'mergeFailed'), { error: reasonText(lang, err instanceof MergeError ? err.code : undefined, err) }));

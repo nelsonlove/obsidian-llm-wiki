@@ -585,6 +585,7 @@ export const ZH_TEXTS = {
     mergeDone: '已将 {source} 合并到 {target}。改写的链接：{links}。',
     mergeSourceKept: '已合并到 {target}，但有 {stale} 个链接无法改写，因此保留了 {source}。',
     mergeSourceNotDeleted: '已合并到 {target}，但无法将 {source} 移到回收站（{error}）。',
+    mergeSourceChangedKept: '已合并到 {target}，但 {source} 在合并期间被修改，因此保留。{target} 已包含合并的段落。请手动复制新文字，然后删除 {source}。不要再次运行合并。',
     mergeFailed: '合并失败：{error}',
     mergeBusy: '请等待当前的摄入、检查或合并完成。',
     mergeSourcesPage: '{page} 位于来源文件夹。来源页面记录知识的出处，因此不会被合并。',

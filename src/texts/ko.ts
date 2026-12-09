@@ -656,6 +656,7 @@ export const KO_TEXTS = {
     mergeDone: '{source}을(를) {target}에 병합했습니다. 다시 쓴 링크: {links}.',
     mergeSourceKept: '{target}에 병합했지만 링크 {stale}개를 다시 쓰지 못해 {source}은(는) 남겨 두었습니다.',
     mergeSourceNotDeleted: '{target}에 병합했지만 {source}을(를) 휴지통으로 옮기지 못했습니다({error}).',
+    mergeSourceChangedKept: '{target}에 병합했지만 병합 중에 {source}이(가) 바뀌어 남겨 두었습니다. {target}에는 이미 병합된 섹션이 있습니다. 새 텍스트를 직접 옮긴 뒤 {source}을(를) 삭제하세요. 병합을 다시 실행하지 마세요.',
     mergeFailed: '병합 실패: {error}',
     mergeBusy: '진행 중인 수집, 점검 또는 병합이 끝날 때까지 기다리세요.',
     mergeSourcesPage: '{page}은(는) 소스 폴더에 있습니다. 소스 페이지는 지식의 출처를 기록하므로 병합하지 않습니다.',

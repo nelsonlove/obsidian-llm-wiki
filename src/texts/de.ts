@@ -657,6 +657,7 @@ export const DE_TEXTS = {
     mergeDone: '{source} in {target} zusammengeführt. Umgeschriebene Links: {links}.',
     mergeSourceKept: 'In {target} zusammengeführt, aber {stale} Link(s) konnten nicht umgeschrieben werden, daher bleibt {source} erhalten.',
     mergeSourceNotDeleted: 'In {target} zusammengeführt, aber {source} konnte nicht in den Papierkorb verschoben werden ({error}).',
+    mergeSourceChangedKept: 'In {target} zusammengeführt, aber {source} wurde während der Zusammenführung geändert und deshalb behalten. {target} enthält den zusammengeführten Abschnitt bereits. Übernimm neuen Text von Hand und lösche dann {source}. Führe die Zusammenführung nicht erneut aus.',
     mergeFailed: 'Zusammenführen fehlgeschlagen: {error}',
     mergeBusy: 'Warten Sie, bis die laufende Aufnahme, Prüfung oder Zusammenführung beendet ist.',
     mergeSourcesPage: '{page} liegt im Quellenordner. Eine Quellenseite hält fest, woher Wissen stammt, deshalb wird sie nicht zusammengeführt.',

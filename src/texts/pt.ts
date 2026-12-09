@@ -656,6 +656,7 @@ export const PT_TEXTS = {
     mergeDone: '{source} mesclada em {target}. Links reescritos: {links}.',
     mergeSourceKept: 'Mesclada em {target}, mas {stale} link(s) não puderam ser reescritos, então {source} foi mantida.',
     mergeSourceNotDeleted: 'Mesclada em {target}, mas {source} não pôde ser movida para a lixeira ({error}).',
+    mergeSourceChangedKept: 'Mesclada em {target}, mas {source} mudou durante a mesclagem, então foi mantida. {target} já contém a seção mesclada. Copie o texto novo à mão e depois apague {source}. Não execute a mesclagem de novo.',
     mergeFailed: 'Falha ao mesclar: {error}',
     mergeBusy: 'Aguarde o fim da ingestão, da verificação ou da mesclagem em andamento.',
     mergeSourcesPage: '{page} está na pasta de fontes. Uma página de fonte registra de onde veio o conhecimento, por isso não é mesclada.',
