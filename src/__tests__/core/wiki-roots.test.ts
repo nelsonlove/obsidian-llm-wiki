@@ -9,6 +9,7 @@ import {
   unprefixOtherRootLinks,
   resolveWikiRelPath,
   wikiRelPath,
+  qualifyHomeLinks,
   claimingRow,
   rowMatchPreview,
   plannedPagePath,
@@ -246,6 +247,25 @@ describe('wiki-relative paths', () => {
   });
   it('a page in another root keeps its full vault path', () => {
     expect(wikiRelPath('topics/music/entities/a.md', 'wiki')).toBe('topics/music/entities/a');
+  });
+  // Review of PR #2, round 8, finding 1: with another root, `[[entities/a]]`
+  // can resolve to `<other root>/entities/a.md` by suffix match, so a home
+  // page is linked by its full vault path too. One root: unchanged.
+  it('with more than one root, a home page is linked by its full vault path', () => {
+    expect(wikiRelPath('wiki/entities/a.md', 'wiki', roots)).toBe('wiki/entities/a');
+    expect(wikiRelPath('topics/music/entities/a.md', 'wiki', roots)).toBe('topics/music/entities/a');
+  });
+  it('with one root, the link form is the same as before', () => {
+    expect(wikiRelPath('wiki/entities/a.md', 'wiki', ['wiki'])).toBe('entities/a');
+    expect(wikiRelPath('wiki/entities/a.md', 'wiki', [])).toBe('entities/a');
+  });
+  it('qualifies home-relative entity and concept links with the home folder', () => {
+    const body = 'See [[entities/a|A]], ![[concepts/b]] and [[sources/s]], [[topics/music/entities/c]], [[x]].';
+    expect(qualifyHomeLinks(body, 'wiki'))
+      .toBe('See [[wiki/entities/a|A]], ![[wiki/concepts/b]] and [[sources/s]], [[topics/music/entities/c]], [[x]].');
+  });
+  it('puts a home folder with $ patterns in as it is', () => {
+    expect(qualifyHomeLinks('[[entities/a]]', 'w$&')).toBe('[[w$&/entities/a]]');
   });
   it('resolves a home-relative path into the home folder', () => {
     expect(resolveWikiRelPath('entities/a', 'wiki', roots)).toBe('wiki/entities/a');

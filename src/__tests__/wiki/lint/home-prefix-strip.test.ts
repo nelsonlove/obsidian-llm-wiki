@@ -28,6 +28,16 @@ describe('only a leading home prefix is stripped', () => {
     expect(scanOrphans(pages, 'wiki')).not.toContain('archive/wiki/entities/x.md');
   });
 
+  // Review of PR #2, round 8, finding 1: with more than one wiki folder a
+  // home page is linked by its full vault path; that link counts too.
+  it('scanOrphans: a home page linked by its full vault path is not an orphan', () => {
+    const pages = new Map<string, ScannerPage>([
+      ['wiki/entities/a.md', page('wiki/entities/a.md', '# A\n\nSee [[wiki/entities/b|B]].')],
+      ['wiki/entities/b.md', page('wiki/entities/b.md', '# B\n\nSee [[entities/a]].')],
+    ]);
+    expect(scanOrphans(pages, 'wiki')).toEqual([]);
+  });
+
   it('scanDeadLinks names a dead link\'s source by its own path', () => {
     const pages = new Map<string, ScannerPage>([
       ['archive/wiki/entities/x.md', page('archive/wiki/entities/x.md', '# X\n\nSee [[entities/nowhere]].')],

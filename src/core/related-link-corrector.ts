@@ -160,6 +160,15 @@ export interface VaultIndex { wikiFolder: string; pages: ExistingPageRef[] }
 /** Folder-typed entity/concept link, singular prefixes included; never `sources/`. */
 const FOLDER_TYPED_LINK_RE = /\[\[(entities|entity|concepts|concept)\/([^\]|]+)(\|[^\]]*)?\]\]/g;
 
+/** The same link, also with the home folder in front: with more than one
+ *  wiki folder a home page is linked by its full vault path (`wikiRelPath`). */
+function folderTypedLinkRe(homeFolder: string | undefined): RegExp {
+  const home = (homeFolder ?? '').replace(/^\/+|\/+$/g, '');
+  if (!home) return FOLDER_TYPED_LINK_RE;
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\[\\[(?:${escaped}\\/)?(entities|entity|concepts|concept)\\/([^\\]|]+)(\\|[^\\]]*)?\\]\\]`, 'g');
+}
+
 /**
  * Re-point every folder-typed link on one line to the page the vault holds
  * under that name (title first, then curated alias). A link whose target is
@@ -167,9 +176,9 @@ const FOLDER_TYPED_LINK_RE = /\[\[(entities|entity|concepts|concept)\/([^\]|]+)(
  * and any `sources/` link are left byte-identical. Returns the line and how
  * many links moved.
  */
-function repointLine(line: string, resolve: (name: string) => string | undefined): { line: string; moved: number } {
+function repointLine(line: string, resolve: (name: string) => string | undefined, homeFolder?: string): { line: string; moved: number } {
   let moved = 0;
-  const out = line.replace(FOLDER_TYPED_LINK_RE, (full, folder: string, target: string, display?: string) => {
+  const out = line.replace(folderTypedLinkRe(homeFolder), (full, folder: string, target: string, display?: string) => {
     const inVault = resolve(target);
     // Obsidian resolves links case-insensitively: a link that differs from
     // the vault path only in case already points at the page, and rewriting
@@ -194,7 +203,7 @@ export function repointFolderTypedLinks(
   const resolve = buildVaultResolver(vaultIndex);
   let moved = 0;
   const out = content.split('\n').map(line => {
-    const r = repointLine(line, resolve);
+    const r = repointLine(line, resolve, vaultIndex.wikiFolder);
     moved += r.moved;
     return r.line;
   }).join('\n');
@@ -261,7 +270,7 @@ export function correctRelatedLinkPrefixes(
   // Prose pass: only folder-typed entity/concept links, only re-pointed to a
   // page the vault actually holds. Everything else on the line is left as is.
   const repointInProse = (line: string): string =>
-    vaultIndex ? repointLine(line, resolveInVault).line : line;
+    vaultIndex ? repointLine(line, resolveInVault, vaultIndex.wikiFolder).line : line;
 
   let current: 'entities' | 'concepts' | undefined;
   return content.split('\n').map(line => {

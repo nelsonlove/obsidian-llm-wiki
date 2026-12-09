@@ -35,7 +35,7 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
-import { getWikiRoots, plannedPagePath, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot, type WikiRootsSource } from '../core/wiki-roots';
+import { getWikiRoots, plannedPagePath, qualifyHomeLinks, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot, type WikiRootsSource } from '../core/wiki-roots';
 import { applyQueuedAliases, createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
@@ -2760,6 +2760,15 @@ export class WikiEngine {
       if (guarded.corrections.sourcesEntries > 0) {
         console.warn(`createOrUpdateFile: normalized polluted sources field in ${path}`);
       }
+    }
+
+    // With more than one wiki folder, a home page is linked by its full vault
+    // path (`wikiRelPath`): the plugin's home-relative `[[entities/x]]` could
+    // resolve by suffix to another folder's `entities/x.md`. Every writer —
+    // the page factories, the index, the log, the lint fixers — comes through
+    // here, so the form is set in one place. One folder: unchanged.
+    if (path.endsWith('.md') && this.getWikiRootPaths().length > 1) {
+      content = qualifyHomeLinks(content, this.settings.wikiFolder);
     }
 
     const outcome = await this.rawWrite(path, content, intent);

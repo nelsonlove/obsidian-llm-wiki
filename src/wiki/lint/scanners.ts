@@ -236,7 +236,9 @@ export function scanOrphans(
     const aliases = Array.isArray(fm?.aliases) ? fm.aliases : [];
     const relPath = wikiRelPath(path, wikiFolder);
     const nameWithoutExt = basename.replace('.md', '');
-    const forms = [basename, nameWithoutExt, relPath, ...aliases];
+    // The full vault path too: with more than one wiki folder a home page is
+    // linked by it (`wikiRelPath`).
+    const forms = [basename, nameWithoutExt, relPath, path.replace(/\.md$/, ''), ...aliases];
     const parts = relPath.split('/');
     for (let i = 1; i < parts.length; i++) {
       const subPath = parts.slice(i).join('/');
