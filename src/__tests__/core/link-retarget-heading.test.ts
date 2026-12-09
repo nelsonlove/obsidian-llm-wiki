@@ -17,6 +17,12 @@ const opts = (extra: Partial<Parameters<typeof planHeadingRetarget>[3]> = {}) =>
   ...extra,
 });
 
+const plannedEdits = (...args: Parameters<typeof planHeadingRetarget>) => {
+  const plan = planHeadingRetarget(...args);
+  expect(plan.unhandled).toBe(0);
+  return plan.edits;
+};
+
 describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', () => {
   it('rewrites [[Source]] to [[Target#Source|Source]]', async () => {
     const fake = createFakeLinkVault({
@@ -24,7 +30,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'Notes/Gamma.md': 'See [[Beta]] here.\n',
     });
-    const edits = planHeadingRetarget(fake, FROM, TO, opts());
+    const edits = plannedEdits(fake, FROM, TO,opts());
     const result = await applyRetargetEdits(fake, edits);
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|Beta]] here.\n');
     expect(result).toEqual({ filesChanged: 1, linksRewritten: 1, stale: 0 });
@@ -36,7 +42,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'Notes/Gamma.md': 'See [[Beta|the beta page]].\n',
     });
-    await applyRetargetEdits(fake, planHeadingRetarget(fake, FROM, TO, opts()));
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts()));
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta|the beta page]].\n');
   });
 
@@ -46,7 +52,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'Notes/Gamma.md': 'See [[Beta#History]] and [[Beta#History|past]].\n',
     });
-    await applyRetargetEdits(fake, planHeadingRetarget(fake, FROM, TO, opts()));
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts()));
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#History]] and [[Alpha#History|past]].\n');
   });
 
@@ -56,7 +62,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n\n## Notes\n',
       'Notes/Gamma.md': 'See [[Beta#Notes]].\n',
     });
-    const edits = planHeadingRetarget(fake, FROM, TO, opts({
+    const edits = plannedEdits(fake, FROM, TO,opts({
       mapSubpath: (sub: string) => (sub === '#Notes' ? '#Beta#Notes' : sub),
     }));
     await applyRetargetEdits(fake, edits);
@@ -69,7 +75,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'Notes/Gamma.md': '![[Beta]]\n',
     });
-    await applyRetargetEdits(fake, planHeadingRetarget(fake, FROM, TO, opts()));
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts()));
     expect(fake.read('Notes/Gamma.md')).toBe('![[Alpha#Beta]]\n');
   });
 
@@ -79,7 +85,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'Notes/Gamma.md': 'See [[Beta]].\n',
     });
-    await applyRetargetEdits(fake, planHeadingRetarget(fake, FROM, TO, opts({ section: 'Beta (merged)' })));
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts({ section: 'Beta (merged)' })));
     expect(fake.read('Notes/Gamma.md')).toBe('See [[Alpha#Beta (merged)|Beta]].\n');
   });
 
@@ -89,7 +95,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'wiki/concepts/Delta.md': 'Linked to [[entities/Beta]].\n',
     });
-    await applyRetargetEdits(fake, planHeadingRetarget(fake, FROM, TO, opts()));
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts()));
     expect(fake.read('wiki/concepts/Delta.md')).toBe('Linked to [[entities/Alpha#Beta|Beta]].\n');
   });
 
@@ -99,7 +105,7 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n\nSee [[Beta]].\n',
       'Notes/Code.md': '```\n[[Beta]]\n```\n',
     });
-    const edits = planHeadingRetarget(fake, FROM, TO, opts());
+    const edits = plannedEdits(fake, FROM, TO,opts());
     expect(edits).toEqual([]);
     const result = await applyRetargetEdits(fake, edits);
     expect(result).toEqual({ filesChanged: 0, linksRewritten: 0, stale: 0 });
@@ -112,11 +118,37 @@ describe('planHeadingRetarget + applyRetargetEdits (manual merge link forms)', (
       [TO]: '# Alpha\n',
       'Notes/Gamma.md': 'See [[Beta]].\n',
     });
-    const edits = planHeadingRetarget(fake, FROM, TO, opts());
+    const edits = plannedEdits(fake, FROM, TO,opts());
     fake.write('Notes/Gamma.md', 'Edited by hand first. See [[Beta]].\n');
     const result = await applyRetargetEdits(fake, edits);
     expect(result.stale).toBe(1);
     expect(fake.read('Notes/Gamma.md')).toBe('Edited by hand first. See [[Beta]].\n');
+  });
+});
+
+describe('planHeadingRetarget — markdown links and tables (review findings 1, 2)', () => {
+  it('rewrites a markdown link to the section, URL-encoded, keeping its text and .md shape', async () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n\n## Old days\n',
+      [TO]: '# Alpha\n',
+      'Notes/Gamma.md': 'See [the beta](Beta.md) and [old](Beta.md#Old%20days).\n',
+    });
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts({ section: 'Beta (merged)' })));
+    expect(fake.read('Notes/Gamma.md')).toBe(
+      'See [the beta](Alpha.md#Beta%20%28merged%29) and [old](Alpha.md#Old%20days).\n'
+    );
+  });
+
+  it('escapes the added alias pipe in a table row', async () => {
+    const fake = createFakeLinkVault({
+      [FROM]: '# Beta\n',
+      [TO]: '# Alpha\n',
+      'Notes/Gamma.md': '| a | b |\n|---|---|\n| x | [[Beta]] |\n| y | [[Beta\\|bee]] |\n\nOutside [[Beta]].\n',
+    });
+    await applyRetargetEdits(fake, plannedEdits(fake, FROM, TO,opts()));
+    expect(fake.read('Notes/Gamma.md')).toBe(
+      '| a | b |\n|---|---|\n| x | [[Alpha#Beta\\|Beta]] |\n| y | [[Alpha#Beta\\|bee]] |\n\nOutside [[Alpha#Beta|Beta]].\n'
+    );
   });
 });
 

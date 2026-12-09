@@ -24,13 +24,18 @@ export interface FakeReference {
   position: { start: { offset: number }; end: { offset: number } };
 }
 
+export interface FakeSection {
+  type: string;
+  position: { start: { offset: number }; end: { offset: number } };
+}
+
 export interface FakeLinkVault {
   vault: {
     getMarkdownFiles(): Array<{ path: string }>;
     process(file: { path: string }, fn: (data: string) => string): Promise<string>;
   };
   metadataCache: {
-    getFileCache(file: { path: string }): { links?: FakeReference[]; embeds?: FakeReference[] } | null;
+    getFileCache(file: { path: string }): { links?: FakeReference[]; embeds?: FakeReference[]; sections?: FakeSection[] } | null;
     getFirstLinkpathDest(linkpath: string, sourcePath: string): { path: string } | null;
   };
   read(path: string): string;
@@ -79,7 +84,8 @@ function scanReferences(content: string): { links: FakeReference[]; embeds: Fake
     if (inFence(match.index)) continue;
     const inner = match[2];
     const pipe = inner.indexOf('|');
-    const link = pipe >= 0 ? inner.slice(0, pipe) : inner;
+    // A table row escapes the alias pipe as `\|`; the backslash is not part of the link.
+    const link = pipe >= 0 ? inner.slice(0, pipe).replace(/\\$/, '') : inner;
     const reference: FakeReference = {
       link,
       original: match[0],
@@ -90,7 +96,46 @@ function scanReferences(content: string): { links: FakeReference[]; embeds: Fake
     };
     (match[1] === '!' ? embeds : links).push(reference);
   }
-  return { links, embeds };
+
+  // Markdown links to a vault file, as the cache reports them: `link` is the
+  // URL decoded, `original` the whole `[text](url)`. External URLs are not links.
+  const mdPattern = /(!?)\[([^\]]*)\]\(([^)\s]+|<[^>]+>)\)/g;
+  while ((match = mdPattern.exec(content)) !== null) {
+    if (inFence(match.index)) continue;
+    const url = match[3].replace(/^<|>$/g, '');
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) continue;
+    const reference: FakeReference = {
+      link: decodeURI(url),
+      original: match[0],
+      position: {
+        start: { offset: match.index },
+        end: { offset: match.index + match[0].length },
+      },
+    };
+    (match[1] === '!' ? embeds : links).push(reference);
+  }
+  const byOffset = (a: FakeReference, b: FakeReference): number => a.position.start.offset - b.position.start.offset;
+  return { links: links.sort(byOffset), embeds: embeds.sort(byOffset) };
+}
+
+/** Table sections: runs of lines that start with `|`, as the cache's `sections` reports them. */
+function scanTables(content: string): FakeSection[] {
+  const sections: FakeSection[] = [];
+  let offset = 0;
+  let open: number | null = null;
+  let end = 0;
+  for (const line of content.split('\n')) {
+    if (/^\s*\|/.test(line)) {
+      if (open === null) open = offset;
+      end = offset + line.length;
+    } else if (open !== null) {
+      sections.push({ type: 'table', position: { start: { offset: open }, end: { offset: end } } });
+      open = null;
+    }
+    offset += line.length + 1;
+  }
+  if (open !== null) sections.push({ type: 'table', position: { start: { offset: open }, end: { offset: end } } });
+  return sections;
 }
 
 export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVault {
@@ -132,7 +177,7 @@ export function createFakeLinkVault(initial: Record<string, string>): FakeLinkVa
       getFileCache: file => {
         const content = files.get(file.path);
         if (content === undefined) return null;
-        return scanReferences(content);
+        return { ...scanReferences(content), sections: scanTables(content) };
       },
       getFirstLinkpathDest: resolve,
     },

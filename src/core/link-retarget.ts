@@ -57,6 +57,8 @@ export interface RetargetMetadataCache {
   getFileCache(file: RetargetFile): {
     links?: RetargetReference[];
     embeds?: RetargetReference[];
+    /** Block sections; only `type === 'table'` is read, to escape an alias pipe. */
+    sections?: Array<{ type: string; position: { start: { offset: number }; end: { offset: number } } }>;
   } | null;
   getFirstLinkpathDest(linkpath: string, sourcePath: string): RetargetFile | null;
 }
@@ -191,34 +193,103 @@ export interface HeadingRetargetOptions {
  *   `[[Source#H]]`      → `[[Target#H]]` (through `mapSubpath`)
  *   `![[Source]]`       → `![[Target#Section]]`
  *
+ * A markdown link keeps its text: `[text](Source.md)` → `[text](Target.md#Section)`,
+ * with the URL encoded as Obsidian writes it.
+ *
  * The link shape (bare title or folder path) is kept as `retargetLinksToPage`
  * keeps it. Planning is separate from applying so a preview can list every
  * file before anything is written; call it while `fromPath` still exists.
+ * A reference whose written form cannot be parsed is not guessed at: it is
+ * counted in `unhandled`, and the caller keeps the source.
  */
 export function planHeadingRetarget(
   deps: RetargetDeps,
   fromPath: string,
   toPath: string,
   opts: HeadingRetargetOptions
-): FileEdit[] {
-  if (fromPath === toPath) return [];
+): HeadingRetargetPlan {
+  if (fromPath === toPath) return { edits: [], unhandled: 0 };
   const mapSubpath = opts.mapSubpath ?? ((s: string) => s);
   const edits: FileEdit[] = [];
+  let unhandled = 0;
   for (const found of collectResolvingReferences(deps, new Set([fromPath]), opts.skipPaths)) {
     const newLinkpath = chooseLinkpath(deps.metadataCache, found.file.path, found.linkpath, toPath);
-    const anchor = found.subpath ? mapSubpath(found.subpath) : `#${opts.section}`;
-    let replacement = found.ref.original.replace(
-      `[[${found.ref.link}`,
-      `[[${newLinkpath}${anchor}`
-    );
-    const isEmbed = found.ref.original.startsWith('!');
-    if (!found.subpath && !isEmbed && !hasDisplayText(found.ref)) {
-      replacement = replacement.slice(0, replacement.lastIndexOf(']]')) + `|${opts.sourceTitle}]]`;
+    const replacement = rebuildReference(found.ref, {
+      linkpath: newLinkpath,
+      anchor: found.subpath ? mapSubpath(found.subpath) : `#${opts.section}`,
+      fallbackDisplay: found.subpath ? undefined : opts.sourceTitle,
+      inTable: found.inTable,
+    });
+    if (replacement === null) {
+      unhandled++;
+      continue;
     }
     if (replacement === found.ref.original) continue;
     edits.push({ file: found.file, edit: editFor(found.ref, replacement) });
   }
-  return edits;
+  return { edits, unhandled };
+}
+
+export interface HeadingRetargetPlan {
+  edits: FileEdit[];
+  /** References that resolve to the source but whose written form could not be parsed. */
+  unhandled: number;
+}
+
+export interface RebuildSpec {
+  /** The new destination without its anchor; the empty string for a same-page link. */
+  linkpath: string;
+  /** The new anchor with its `#`, or the empty string. */
+  anchor: string;
+  /** Display text for a wikilink that had none. Never added to an embed. */
+  fallbackDisplay?: string;
+  /** Write the reference as a link, not an embed. */
+  dropEmbed?: boolean;
+  /** The reference sits in a table, so an added alias pipe is written `\|`. */
+  inTable?: boolean;
+}
+
+const MD_LINK_RE = /^(!?)\[([^\]]*)\]\(([\s\S]*)\)$/;
+const WIKI_LINK_RE = /^(!?)\[\[([\s\S]*)\]\]$/;
+
+/** Encode a markdown link URL part as Obsidian writes it: spaces and parentheses escaped. */
+function encodeMarkdownUrl(raw: string): string {
+  return encodeURI(raw).replace(/\(/g, '%28').replace(/\)/g, '%29');
+}
+
+/**
+ * Write `ref` again with a new destination and anchor, keeping its form: a
+ * wikilink stays a wikilink with its display text and its pipe (`|` or a
+ * table's `\|`), a markdown link keeps its text and its `.md` extension.
+ * Returns null when the written form is not one of the two.
+ */
+export function rebuildReference(ref: RetargetReference, spec: RebuildSpec): string | null {
+  const hashIndex = ref.link.indexOf('#');
+  const oldLinkpath = hashIndex >= 0 ? ref.link.slice(0, hashIndex) : ref.link;
+
+  const wiki = WIKI_LINK_RE.exec(ref.original);
+  if (wiki) {
+    const embed = wiki[1] === '!' && !spec.dropEmbed;
+    const inner = wiki[2];
+    if (!inner.startsWith(ref.link)) return null;
+    const rest = inner.slice(ref.link.length);
+    const display = /^(\\?\|)([\s\S]*)$/.exec(rest);
+    if (rest !== '' && !display) return null;
+    let tail = '';
+    if (display) tail = display[1] + display[2];
+    else if (spec.fallbackDisplay && wiki[1] !== '!') tail = `${spec.inTable ? '\\|' : '|'}${spec.fallbackDisplay}`;
+    return `${embed ? '!' : ''}[[${spec.linkpath}${spec.anchor}${tail}]]`;
+  }
+
+  const md = MD_LINK_RE.exec(ref.original);
+  if (md) {
+    const angled = md[3].startsWith('<') && md[3].endsWith('>');
+    const keepExt = /\.md$/i.test(oldLinkpath) && spec.linkpath !== '' && !/\.md$/i.test(spec.linkpath);
+    const dest = `${spec.linkpath}${keepExt ? '.md' : ''}${spec.anchor}`;
+    const url = angled ? `<${dest}>` : encodeMarkdownUrl(dest);
+    return `${md[1] === '!' && !spec.dropEmbed ? '!' : ''}[${md[2]}](${url})`;
+  }
+  return null;
 }
 
 /** Apply edits planned by `planHeadingRetarget`, one `vault.process` per file. */
@@ -230,19 +301,24 @@ export async function applyRetargetEdits(
   return { filesChanged, linksRewritten: linksWritten, stale };
 }
 
-/** True when the reference carries `|display text` after its destination. */
-function hasDisplayText(ref: RetargetReference): boolean {
-  const rest = ref.original.slice(ref.original.indexOf('[[') + 2 + ref.link.length);
-  return /^\\?\|/.test(rest);
+type CachedFile = NonNullable<ReturnType<RetargetMetadataCache['getFileCache']>>;
+
+/** A test for "this offset sits inside a table" over one file's cached sections. */
+function tableTest(cache: CachedFile): (ref: RetargetReference) => boolean {
+  const tables = (cache.sections ?? []).filter(s => s.type === 'table');
+  return ref => tables.some(t =>
+    ref.position.start.offset >= t.position.start.offset && ref.position.start.offset < t.position.end.offset);
 }
 
 /** A reference inside one file, resolved to a given page. */
 export interface InFileReference {
   ref: RetargetReference;
-  /** The link's destination without its `#subpath`. */
+  /** The link's destination without its `#subpath`; empty for a same-page link. */
   linkpath: string;
   /** The `#subpath`, or the empty string. */
   subpath: string;
+  /** The reference sits in a table row. */
+  inTable: boolean;
   /** The edit that puts `replacement` where the reference stands. */
   editTo(replacement: string): ReferenceEdit;
 }
@@ -256,6 +332,9 @@ export interface InFileReference {
  * Returns null when the file is not in the vault's file list or has no cache
  * entry yet. That is not "no links": the caller cannot tell, so it must not
  * act as if every link was handled.
+ *
+ * When `filePath` is `destPath`, same-page links (`[[#Heading]]`) are included:
+ * they address the page itself, and a merge must move their anchors too.
  */
 export function referencesInFileTo(
   deps: RetargetDeps,
@@ -266,17 +345,21 @@ export function referencesInFileTo(
   const file = deps.vault.getMarkdownFiles().find(f => f.path === filePath);
   const cache = file ? deps.metadataCache.getFileCache(file) : null;
   if (!cache) return null;
-  const references = [...(cache?.links ?? []), ...(cache?.embeds ?? [])]
+  const inTable = tableTest(cache);
+  const references = [...(cache.links ?? []), ...(cache.embeds ?? [])]
     .sort((a, b) => a.position.start.offset - b.position.start.offset);
   const out: InFileReference[] = [];
   for (const ref of references) {
     const hashIndex = ref.link.indexOf('#');
     const linkpath = hashIndex >= 0 ? ref.link.slice(0, hashIndex) : ref.link;
     const subpath = hashIndex >= 0 ? ref.link.slice(hashIndex) : '';
-    if (!linkpath) continue;
-    const dest = deps.metadataCache.getFirstLinkpathDest(linkpath, filePath);
-    if (dest?.path !== destPath) continue;
-    out.push({ ref, linkpath, subpath, editTo: replacement => editFor(ref, replacement) });
+    if (!linkpath) {
+      if (filePath !== destPath || !subpath) continue;
+    } else {
+      const dest = deps.metadataCache.getFirstLinkpathDest(linkpath, filePath);
+      if (dest?.path !== destPath) continue;
+    }
+    out.push({ ref, linkpath, subpath, inTable: inTable(ref), editTo: replacement => editFor(ref, replacement) });
   }
   return out;
 }
@@ -315,6 +398,8 @@ interface ResolvedReference {
   linkpath: string;
   /** The `#subpath`, or the empty string. */
   subpath: string;
+  /** The reference sits in a table row. */
+  inTable: boolean;
 }
 
 /**
@@ -363,7 +448,8 @@ function collectResolvingReferences(
     // `scanners.test.ts` pins that, because it is now the justification for
     // this decision rather than an incidental property.
     const references = [...(cache?.links ?? []), ...(cache?.embeds ?? [])];
-    if (references.length === 0) continue;
+    if (references.length === 0 || !cache) continue;
+    const inTable = tableTest(cache);
 
     for (const ref of references) {
       const hashIndex = ref.link.indexOf('#');
@@ -375,7 +461,7 @@ function collectResolvingReferences(
       const dest = deps.metadataCache.getFirstLinkpathDest(linkpath, file.path);
       if (!dest || !targets.has(dest.path)) continue;
 
-      found.push({ file, ref, dest, linkpath, subpath });
+      found.push({ file, ref, dest, linkpath, subpath, inTable: inTable(ref) });
     }
   }
 
