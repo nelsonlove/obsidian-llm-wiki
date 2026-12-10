@@ -200,6 +200,23 @@ describe('AutoMaintainManager.isWatched — the vault root', () => {
     return new AutoMaintainManager(app, settings, wikiEngine, plugin) as unknown as WatchProbe;
   }
 
+  // Review of PR #2, round 3, finding 4: the per-event check uses the engine's
+  // cached wiki folders, so a vault event does not walk the folder list.
+  it('reads the wiki folders from the engine, and skips another wiki folder', () => {
+    const settings = {
+      language: 'en', autoWatchMode: 'auto', autoWatchDebounceMs: 0,
+      watchedFolders: ['/'], wikiFolder: 'wiki',
+    } as unknown as LLMWikiSettings;
+    const app = { vault: { configDir: '.obsidian' } } as unknown as ConstructorParameters<typeof AutoMaintainManager>[0];
+    const getWikiRootPaths = vi.fn(() => ['wiki', 'topics/music']);
+    const wikiEngine = { getWikiRootPaths } as unknown as WikiEngine;
+    const plugin = {} as unknown as ConstructorParameters<typeof AutoMaintainManager>[3];
+    const mgr = new AutoMaintainManager(app, settings, wikiEngine, plugin) as unknown as WatchProbe;
+    expect(mgr.isWatched('topics/music/entities/x.md')).toBe(false);
+    expect(mgr.isWatched('notes/a.md')).toBe(true);
+    expect(getWikiRootPaths).toHaveBeenCalled();
+  });
+
   it('watches ordinary vault files when the root is the watched folder', () => {
     const mgr = managerWatching(['/']);
     expect(mgr.isWatched('Notizen/a.md')).toBe(true);

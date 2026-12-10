@@ -18,6 +18,7 @@ import {
 import { normalizeFrontmatterDates, buildSectionLabelsHint, EMPTY_CONTENT_STRIP, MIN_SUBSTANTIVE_CHARS, STUB_MARKER } from './utils';
 import { WIKI_SUBFOLDERS } from '../../constants';
 import { localDateStamp } from '../../core/format';
+import { wikiRelPath } from '../../core/wiki-roots';
 
 
 export async function fillEmptyPage(
@@ -66,7 +67,7 @@ export async function fillEmptyPage(
       ctx.settings,
       ctx.getSchemaContext,
       'full',
-      activeVocabularyLists(ctx.app, ctx.settings)
+      activeVocabularyLists(ctx.app, ctx.settings, ctx)
     ),
     messages: [{ role: 'user', content: finalPrompt }],
     ...(ctx.settings.disableThinking ? { enableThinking: false } : {}),
@@ -102,11 +103,11 @@ export async function fillEmptyPage(
   const enforced = enforceFrontmatterConstraints(withDates, pageTypeSingular, ctx.settings, {
     preserveCreated: parseFrontmatter(content)?.created,
     pagePath,
-    domainVocabulary: activeVocabulary(ctx.app, ctx.settings, vocabularyKindFor(pageTypeSingular)),
+    domainVocabulary: activeVocabulary(ctx.app, ctx.settings, vocabularyKindFor(pageTypeSingular), ctx),
   });
 
   await ctx.createOrUpdateFile(pagePath, enforced);
 
-  const pageRel = pagePath.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+  const pageRel = wikiRelPath(pagePath, ctx.settings.wikiFolder);
   return `${pageRel} (${beforeLen} → ${enforced.length} chars)`;
 }

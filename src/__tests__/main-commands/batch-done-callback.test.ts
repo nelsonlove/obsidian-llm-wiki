@@ -46,4 +46,18 @@ describe('runBatchIngest done callback', () => {
     engine.done?.(REPORT);
     expect(pluginDone).toHaveBeenCalledWith(REPORT);
   });
+
+  // Review of PR #2, round 5, finding 6: a folder ingest, the multi-file
+  // picker and its queue are started by the user, so "ask me" filing may ask.
+  it('runs each ingest as user-started, without the single-file duplicate prompt', async () => {
+    const { h, engine } = host(vi.fn());
+    const calls: Array<{ interactive?: boolean; userStarted?: boolean }> = [];
+    (engine as unknown as { ingestSource: (f: unknown, o: { userStarted?: boolean }) => Promise<void> }).ingestSource =
+      async (_f, o) => { calls.push(o); };
+    const file = Object.assign(new TFile(), { path: 'Notizen/A.md', basename: 'A', extension: 'md' });
+    await ingestCommands.runBatchIngest.call(h, [file], [], '1 file');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].userStarted).toBe(true);
+    expect(calls[0].interactive).toBeUndefined();
+  });
 });

@@ -53,6 +53,11 @@ vi.mock('obsidian', () => {
 
 vi.mock('../../ui/history-modal', () => ({ HistoryModal: class {} }));
 vi.mock('../../ui/tag-chip-input', () => ({ TagChipInputComponent: class {} }));
+// The wiki folders block renders into a real container; this test hands an
+// empty object and checks only the MinerU row.
+// It returns its redraw function, which the home-folder field calls.
+const redrawFolders = vi.hoisted(() => vi.fn());
+vi.mock('../../ui/settings-sections/wiki-folders-section', () => ({ renderWikiFoldersSection: () => redrawFolders }));
 
 import { renderWikiConfigSection } from '../../ui/settings-sections/wiki-config-section';
 
@@ -79,5 +84,27 @@ describe('MinerU settings', () => {
     token?.change?.(' new-token ');
     expect(setSecret).toHaveBeenCalledWith('karpathywiki-mineru-api-token', 'new-token');
     expect(tab.tempSettings).not.toHaveProperty('mineruApiToken');
+  });
+});
+
+// Review of PR #2, round 2, finding 8: the wiki folders block names the home
+// folder and checks every row against it, so it is redrawn when the home
+// Wiki Folder field changes.
+describe('home Wiki Folder field', () => {
+  it('redraws the wiki folders block on change', () => {
+    controls.clear();
+    redrawFolders.mockClear();
+    const tab = {
+      tempSettings: { ...DEFAULT_SETTINGS },
+      app: { secretStorage: { getSecret: () => null, setSecret: () => undefined }, workspace: { openLinkText: () => undefined } },
+      getText: (key: string) => key,
+      plugin: { schemaManager: {} },
+    } as unknown as LLMWikiSettingTab;
+
+    renderWikiConfigSection(tab, {} as HTMLElement);
+    controls.get('wikiFolderName')?.change?.('notes/wiki');
+
+    expect(tab.tempSettings.wikiFolder).toBe('notes/wiki');
+    expect(redrawFolders).toHaveBeenCalledTimes(1);
   });
 });

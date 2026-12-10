@@ -76,52 +76,98 @@ export interface ExistingPageRef {
 export function buildVaultResolver(
   vaultIndex?: { wikiFolder: string; pages: ExistingPageRef[] },
 ): (name: string) => string | undefined {
-  const pathByTitle = new Map<string, string>();
-  const pathByAlias = new Map<string, string>();
-  const ambiguousTitles = new Set<string>();
-  const ambiguousAliases = new Set<string>();
+  const titles = newNameTiers();
+  const aliases = newNameTiers();
   if (vaultIndex) {
     const prefix = vaultIndex.wikiFolder + '/';
-    const register = (
-      raw: string,
-      relPath: string,
-      into: Map<string, string>,
-      clash: Set<string>,
-    ) => {
-      const s = slugify(raw, false);
-      if (!s) return;
-      const prev = into.get(s);
-      if (prev && prev !== relPath) { clash.add(s); return; }
-      into.set(s, relPath);
-    };
     for (const page of vaultIndex.pages) {
-      if (!page.path.startsWith(prefix)) continue;
+      if (!page.path.startsWith(prefix)) {
+        // A page in another wiki folder (`core/wiki-roots.ts`): linked by its
+        // full vault path. The page list holds only wiki pages, so a path
+        // outside the home folder with an entities/ or concepts/ segment is
+        // one of them.
+        const fullRel = page.path.replace(/\.md$/, '');
+        if (!/\/(entities|concepts)\//.test(fullRel)) continue;
+        registerName(titles, page.title, fullRel, false);
+        for (const alias of page.aliases ?? []) registerName(aliases, alias, fullRel, false);
+        continue;
+      }
       const relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
       // sources/ is never a body-link target (constraints.ts), and
       // contradictions/ pages are not referenced by name.
       if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
-      register(page.title, relPath, pathByTitle, ambiguousTitles);
-      for (const alias of page.aliases ?? []) {
-        register(alias, relPath, pathByAlias, ambiguousAliases);
-      }
+      registerName(titles, page.title, relPath, true);
+      for (const alias of page.aliases ?? []) registerName(aliases, alias, relPath, true);
     }
   }
   return (name: string): string | undefined => {
     const s = slugify(name, false);
     if (!s) return undefined;
-    if (!ambiguousTitles.has(s)) {
-      const byTitle = pathByTitle.get(s);
-      if (byTitle) return byTitle;
+    // Home titles, home aliases, then the other folders' titles and aliases.
+    // An ambiguous title falls through to the aliases of its tier, as before;
+    // a tier that holds the name ambiguously and resolves nothing stops.
+    for (const home of [true, false]) {
+      const byTitle = lookupName(titles, s, home);
+      if (typeof byTitle === 'string') return byTitle;
+      const byAlias = lookupName(aliases, s, home);
+      if (typeof byAlias === 'string') return byAlias;
+      if (byTitle === null || byAlias === null) return undefined;
     }
-    if (!ambiguousAliases.has(s)) return pathByAlias.get(s);
     return undefined;
   };
+}
+
+/**
+ * Names to paths in two tiers: the home wiki folder, then every other wiki
+ * folder (`core/wiki-roots.ts`). A caller keeps one for titles and one for
+ * aliases and looks up home titles, home aliases, other titles, other
+ * aliases, in that order. A name the home folder holds once resolves there,
+ * whatever another folder holds: it is ambiguous only by the other folder,
+ * and the home page is the wiki's own. Two pages of one name in the same
+ * tier stay ambiguous.
+ */
+export interface NameTiers {
+  home: Map<string, string>;
+  homeClash: Set<string>;
+  other: Map<string, string>;
+  otherClash: Set<string>;
+}
+
+export function newNameTiers(): NameTiers {
+  return { home: new Map(), homeClash: new Set(), other: new Map(), otherClash: new Set() };
+}
+
+/** Register `raw` (slugged, case-folded) for `relPath` in the home or the other tier. */
+export function registerName(tiers: NameTiers, raw: string, relPath: string, home: boolean): void {
+  const s = slugify(raw, false);
+  if (!s) return;
+  const into = home ? tiers.home : tiers.other;
+  const clash = home ? tiers.homeClash : tiers.otherClash;
+  const prev = into.get(s);
+  if (prev && prev !== relPath) { clash.add(s); return; }
+  into.set(s, relPath);
+}
+
+/** The path for slug `s` in one tier (home or the other folders): `null`
+ *  when the tier holds it twice, `undefined` when it does not hold it. */
+export function lookupName(tiers: NameTiers, s: string, home: boolean): string | null | undefined {
+  if ((home ? tiers.homeClash : tiers.otherClash).has(s)) return null;
+  return (home ? tiers.home : tiers.other).get(s);
 }
 
 export interface VaultIndex { wikiFolder: string; pages: ExistingPageRef[] }
 
 /** Folder-typed entity/concept link, singular prefixes included; never `sources/`. */
 const FOLDER_TYPED_LINK_RE = /\[\[(entities|entity|concepts|concept)\/([^\]|]+)(\|[^\]]*)?\]\]/g;
+
+/** The same link, also with the home folder in front: with more than one
+ *  wiki folder a home page is linked by its full vault path (`wikiRelPath`). */
+function folderTypedLinkRe(homeFolder: string | undefined): RegExp {
+  const home = (homeFolder ?? '').replace(/^\/+|\/+$/g, '');
+  if (!home) return FOLDER_TYPED_LINK_RE;
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\[\\[(?:${escaped}\\/)?(entities|entity|concepts|concept)\\/([^\\]|]+)(\\|[^\\]]*)?\\]\\]`, 'g');
+}
 
 /**
  * Re-point every folder-typed link on one line to the page the vault holds
@@ -130,9 +176,9 @@ const FOLDER_TYPED_LINK_RE = /\[\[(entities|entity|concepts|concept)\/([^\]|]+)(
  * and any `sources/` link are left byte-identical. Returns the line and how
  * many links moved.
  */
-function repointLine(line: string, resolve: (name: string) => string | undefined): { line: string; moved: number } {
+function repointLine(line: string, resolve: (name: string) => string | undefined, homeFolder?: string): { line: string; moved: number } {
   let moved = 0;
-  const out = line.replace(FOLDER_TYPED_LINK_RE, (full, folder: string, target: string, display?: string) => {
+  const out = line.replace(folderTypedLinkRe(homeFolder), (full, folder: string, target: string, display?: string) => {
     const inVault = resolve(target);
     // Obsidian resolves links case-insensitively: a link that differs from
     // the vault path only in case already points at the page, and rewriting
@@ -157,7 +203,7 @@ export function repointFolderTypedLinks(
   const resolve = buildVaultResolver(vaultIndex);
   let moved = 0;
   const out = content.split('\n').map(line => {
-    const r = repointLine(line, resolve);
+    const r = repointLine(line, resolve, vaultIndex.wikiFolder);
     moved += r.moved;
     return r.line;
   }).join('\n');
@@ -224,7 +270,7 @@ export function correctRelatedLinkPrefixes(
   // Prose pass: only folder-typed entity/concept links, only re-pointed to a
   // page the vault actually holds. Everything else on the line is left as is.
   const repointInProse = (line: string): string =>
-    vaultIndex ? repointLine(line, resolveInVault).line : line;
+    vaultIndex ? repointLine(line, resolveInVault, vaultIndex.wikiFolder).line : line;
 
   let current: 'entities' | 'concepts' | undefined;
   return content.split('\n').map(line => {

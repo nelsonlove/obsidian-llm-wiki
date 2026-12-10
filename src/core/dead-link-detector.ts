@@ -3,6 +3,7 @@
 // Zero side effects, fully testable
 
 import { computeSlug } from './slug';
+import { wikiRelPath } from './wiki-roots';
 import type { WikiPageRef } from '../types';
 
 // Deliberately narrower than WikiPageRef — these functions only need a page's
@@ -144,9 +145,8 @@ export function buildDeadLinkReplacement(
   page: PageRef,
   wikiFolder: string
 ): string {
-  const relPath = page.path
-    .replace(wikiFolder + '/', '')
-    .replace('.md', '');
+  // Only a leading home prefix is stripped (`core/wiki-roots.ts`).
+  const relPath = wikiRelPath(page.path, wikiFolder);
   return `[[${relPath}|${page.displayTitle || page.title}]]`;
 }
 

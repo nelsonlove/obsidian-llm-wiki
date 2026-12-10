@@ -35,6 +35,8 @@ import { shapeRelatedLists, kindOf, nameKey } from '../core/related-shaping';
 import { addCoCitationPage, buildCoCitationGraph, coCitationCandidates, type CoCitationGraph } from '../core/co-citation';
 import { withAbortSignal } from '../core/llm-abort';
 import { isInSourceScope } from '../core/folder-scope';
+import { getWikiRoots, plannedPagePath, resolveWikiRelPath, rootOf, wikiRelPath, type WikiRoot, type WikiRootsSource } from '../core/wiki-roots';
+import { applyQueuedAliases, createFilingRunState, type FilingConfirmRequest, type FilingRunState } from './page-factory/path-resolution';
 import { resolveSourceSlug } from '../core/source-slug';
 import { assetFolderFor, assetFolderSegment, imageTargetsIn, persistConversionAssets, rewriteCachedAssetReferences } from '../core/conversion-assets';
 import type { ConversionResult } from '../core/pdf-conversion-types';
@@ -189,6 +191,25 @@ export class WikiEngine {
    * end of the run, so a failed run cannot leave its moves on the next entry.
    */
   private pendingMoves: PageMove[] = [];
+  /** New pages the filing step put in the home folder for want of a pick
+   *  (one wiki across several folders). Consumed by `updateLog` like
+   *  `pendingMoves`, and cleared at the end of the run. */
+  private pendingFilingFallbacks: Array<{ name: string; reason: string }> = [];
+  private pendingIgnoredWikiFolders: Array<{ source: string; value: string }> = [];
+  /** "Ask me" filing: one confirmation at a time, in arrival order. */
+  private filingConfirmChain: Promise<unknown> = Promise.resolve();
+  /** The filing step's state for the running ingest; a fresh one per run. */
+  private filingRun: FilingRunState | undefined;
+  /** True while a user-started (interactive) ingest runs. */
+  private runInteractive = false;
+  /** Whether the file ingest now running is in a filing run (started or
+   *  joined), so its finally leaves it. */
+  private ingestStartedRun = false;
+  /** The callers in the open filing run; it ends when this is back to 0. */
+  private filingRunUsers = 0;
+  /** Settles when the open filing run ends; a caller that may not join waits on it. */
+  private filingRunEnded: Promise<void> = Promise.resolve();
+  private endedFilingRun: () => void = () => {};
   private onProgress: ((message: string) => void) | null;
   private onDone: ((report: IngestReport) => void) | null;
   /**
@@ -295,7 +316,7 @@ export class WikiEngine {
       deleteFile: p => this.deleteFile(p),
       tryReadFile: p => this.tryReadFile(p),
       buildSystemPrompt: task =>
-        buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings)),
+        buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings, this.heldRoots())),
       getSectionLabels: () => getSectionLabels(this.settings),
       getExistingWikiPages: () => this.getExistingWikiPages(),
       getSchemaContext: t => this.schemaManager.getSchemaContext(t as SchemaTask),
@@ -304,6 +325,12 @@ export class WikiEngine {
       onFileWrite: path => this.onFileWrite?.(path),
       onContradiction: c => this.triageContradictions?.push(c),
       onPageMoved: move => this.pendingMoves.push(move),
+      onFilingFallback: fallback => { this.pendingFilingFallbacks.push(fallback); },
+      onIgnoredWikiFolder: notice => { this.pendingIgnoredWikiFolders.push(notice); },
+      confirmFiling: request => this.confirmFiling(request),
+      isInteractiveRun: () => this.runInteractive,
+      getFilingRun: () => this.filingRun,
+      getWikiRoots: () => this.getWikiRoots(),
       onProgress: msg => this.notifyProgress(msg),
       onDone: report => this.onDone?.(report),
     };
@@ -319,6 +346,7 @@ export class WikiEngine {
       apiDelay: ms => this.apiDelay(ms),
       generateIndex: () => this.generateIndexFromEngine(),
       updateLog: (op, analysis, contradictions) => this.updateLog(op, analysis, contradictions),
+      repointLinksAfterRun: paths => this.repointLinksAfterRun(paths),
     };
     this.conversationIngestor = new ConversationIngestor(ctx, this.pageFactory, orch);
 
@@ -329,11 +357,11 @@ export class WikiEngine {
       // (`entities/Foo`, `concepts/Bar`) — relative to the wiki folder, with NO
       // `wiki/` prefix and NO `.md` suffix. `tryReadFile` expects full vault paths
       // (`wiki/entities/Foo.md`), so normalize before reading.
-      const wikiPrefix = this.settings.wikiFolder + '/';
+      // A path in another wiki folder carries that folder's full vault path
+      // (`core/wiki-roots.ts`), and is read as is.
+      const roots = this.getWikiRootPaths();
       const readTasks = [...allPaths].map(async (path) => {
-        const vaultPath = path.startsWith(wikiPrefix)
-          ? path
-          : `${wikiPrefix}${path}`;
+        const vaultPath = resolveWikiRelPath(path, this.settings.wikiFolder, roots);
         const fullPath = vaultPath.endsWith('.md') ? vaultPath : `${vaultPath}.md`;
         const content = await this.tryReadFile(fullPath);
         return { path, content: content ?? '' };
@@ -343,7 +371,8 @@ export class WikiEngine {
     this.graphCache = new GraphCache({ wikiFolder: this.settings.wikiFolder, loadPages: graphLoader });
     // The wiki folder is read through a closure: `updateSettings` can change it,
     // and the index must follow the current one rather than the one at construction.
-    this.pageIndex = new WikiPageIndex(this.app, () => this.settings.wikiFolder);
+    // It reads every wiki folder, home first (`core/wiki-roots.ts`).
+    this.pageIndex = new WikiPageIndex(this.app, () => this.getWikiRootPaths());
 
     // v1.25.1 Phase C-PR1: index generator (extracted from inline state in
     // WikiEngine). Reads from app.vault via injected closures; never holds App.
@@ -407,9 +436,123 @@ export class WikiEngine {
    * only applies to actual wiki entity/concept/source pages (Issue #170).
    */
   private isInWikiContentFolder(path: string, wikiFolder: string): boolean {
-    return path.startsWith(`${wikiFolder}/entities/`) ||
-           path.startsWith(`${wikiFolder}/concepts/`) ||
-           path.startsWith(`${wikiFolder}/sources/`);
+    if (path.startsWith(`${wikiFolder}/entities/`) ||
+        path.startsWith(`${wikiFolder}/concepts/`) ||
+        path.startsWith(`${wikiFolder}/sources/`)) return true;
+    // Other wiki folders hold entities/ and concepts/ only. The cheap test
+    // first, so a plain note never makes the folders be computed.
+    if (!path.includes('/entities/') && !path.includes('/concepts/')) return false;
+    const root = rootOf(path, this.getWikiRootPaths());
+    return root !== null && root !== wikiFolder &&
+      (path.startsWith(`${root}/entities/`) || path.startsWith(`${root}/concepts/`));
+  }
+
+  /** The wiki folders, home first. With no extra rows: the home folder alone. */
+  getWikiRootPaths(): string[] {
+    return this.getWikiRoots().map(r => r.path);
+  }
+
+  /**
+   * Make the folder a new file goes in, when the vault does not have it.
+   * Only the home folder is made at startup (`ensureWikiStructure`); another
+   * wiki folder may have no entities/ or concepts/ until its first page, and
+   * `vault.create` does not make a missing folder. Done here, just before the
+   * create, so a generation that fails leaves no empty folder. "Already
+   * exists" (a parallel page, or an index that lags) is not an error.
+   */
+  private async ensureParentFolder(path: string): Promise<void> {
+    const cut = path.lastIndexOf('/');
+    if (cut <= 0) return;
+    const folder = path.slice(0, cut);
+    if (this.app.vault.getAbstractFileByPath(folder) != null) return;
+    try {
+      await this.app.vault.createFolder(folder);
+    } catch {
+      // Already there.
+    }
+  }
+
+  /** Fresh filing-run state, its wiki folders taken from the engine's cache
+   *  (a run left over from before does not supply them). */
+  private startFilingRun(): void {
+    this.filingRun = undefined;
+    this.filingRun = { ...createFilingRunState(), roots: this.getWikiRoots() };
+  }
+
+  /** Join the filing run open now, or start one (a file ingest and a
+   *  conversation save may overlap). Every caller counts; the run ends when
+   *  the last one leaves (`closeFilingRun`). The starter sets the run's
+   *  interactive flag. A caller that may not ask (a watcher or auto-maintain
+   *  ingest) never joins: it waits for the open run to end, so "ask me"
+   *  never opens for its pages. True once the caller is in a run. */
+  private async openFilingRun(interactive: boolean): Promise<boolean> {
+    while (this.filingRun && !interactive) await this.filingRunEnded;
+    this.filingRunUsers += 1;
+    if (this.filingRun) return true;
+    this.startFilingRun();
+    this.filingRunEnded = new Promise(resolve => { this.endedFilingRun = resolve; });
+    this.runInteractive = interactive;
+    return true;
+  }
+
+  private closeFilingRun(opened: boolean): void {
+    if (!opened) return;
+    this.filingRunUsers = Math.max(0, this.filingRunUsers - 1);
+    if (this.filingRunUsers > 0) return;
+    this.endFilingRun();
+    this.runInteractive = false;
+    this.endedFilingRun();
+  }
+
+  /** This engine as the holder of the wiki-folder cache (`heldWikiRootPaths`). */
+  private heldRoots(): WikiRootsSource {
+    return { app: this.app, settings: this.settings, wikiEngine: this };
+  }
+
+  /**
+   * The wiki folders, home first. An ingest run computes them once
+   * (`filingRun.roots`); between runs they are cached here and dropped by a
+   * settings change (`updateSettings`) or a folder create, delete or rename
+   * (`invalidateWikiRoots`, wired in main.ts).
+   */
+  getWikiRoots(): WikiRoot[] {
+    const runRoots = this.filingRun?.roots;
+    if (runRoots) return runRoots;
+    if (this.rootsCache === null) {
+      this.rootsCache = getWikiRoots(this.app, this.settings);
+      this.rootsKey = JSON.stringify(this.rootsCache.map(r => r.path));
+    }
+    return this.rootsCache;
+  }
+
+  private rootsCache: WikiRoot[] | null = null;
+  /** The paths the page caches were last built against; null after the page
+   *  caches were dropped for a roots change and nothing has read them since. */
+  private rootsKey: string | null = null;
+
+  /**
+   * Told whenever the wiki folders change: a settings change from any caller
+   * (`updateSettings`), or a folder event that changes them
+   * (`invalidateWikiRoots`). main.ts drops the query graphs on it.
+   */
+  onRootsChanged?: () => void;
+
+  /**
+   * A vault folder was made, removed or renamed: compute the wiki folders
+   * again. When they differ from the ones the caches were built against (a
+   * glob or regex row now matches another folder), the page caches are
+   * dropped and `onRootsChanged` is told.
+   */
+  invalidateWikiRoots(): void {
+    // A running ingest keeps its own folders (`filingRun.roots`); this is the
+    // cache between runs.
+    const before = this.rootsKey;
+    this.rootsCache = getWikiRoots(this.app, this.settings);
+    this.rootsKey = JSON.stringify(this.rootsCache.map(r => r.path));
+    if (before !== null && before !== this.rootsKey) {
+      this.invalidatePageCaches();
+      this.onRootsChanged?.();
+    }
   }
 
   /**
@@ -543,10 +686,29 @@ export class WikiEngine {
   updateSettings(settings: LLMWikiSettings): boolean {
     // Compare BEFORE assigning so a same-folder update doesn't drop the cache.
     const wikiFolderChanged = settings.wikiFolder !== this.settings.wikiFolder;
+    // The other wiki folders key the same caches; a row change drops them too,
+    // without reporting a home-folder change to the caller.
+    // A description goes to the filing prompt but does not change which pages
+    // are wiki pages: it refreshes the cached folders and nothing else.
+    const rowShape = (s: LLMWikiSettings) => JSON.stringify(
+      (Array.isArray(s.wikiFolderRows) ? s.wikiFolderRows : []).map(r => [r?.id, r?.type, r?.value]),
+    );
+    const rowDescriptions = (s: LLMWikiSettings) => JSON.stringify([
+      s.wikiHomeDescription ?? '',
+      ...(Array.isArray(s.wikiFolderRows) ? s.wikiFolderRows : []).map(r => r?.description ?? ''),
+    ]);
+    const rowsChanged = rowShape(settings) !== rowShape(this.settings);
+    const descriptionsChanged = rowDescriptions(settings) !== rowDescriptions(this.settings);
     this.settings = settings;
     this.ctx.settings = settings;
-    if (wikiFolderChanged) {
+    const rootsChanged = wikiFolderChanged || rowsChanged;
+    if (rootsChanged || descriptionsChanged) this.rootsCache = null;
+    if (rootsChanged) {
+      this.rootsKey = null;
       this.invalidatePageCaches();
+      // Any caller (the settings tab, Test connection): the query graphs
+      // hold other pages now.
+      this.onRootsChanged?.();
     }
     return wikiFolderChanged;
   }
@@ -637,7 +799,7 @@ export class WikiEngine {
    * fix-runners. Lint phases call this instead of raw getSchemaContext.
    */
   async buildSystemPrompt(task: SchemaTask): Promise<string | undefined> {
-    return buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings));
+    return buildSystemPrompt(this.settings, t => this.schemaManager.getSchemaContext(t as SchemaTask), task, activeVocabularyLists(this.app, this.settings, this.heldRoots()));
   }
 
   /**
@@ -700,9 +862,10 @@ export class WikiEngine {
     const run = this.coCitationRun;
     if (!run) return;
     if (!this.isInWikiContentFolder(path, this.settings.wikiFolder)) return;
-    const prefix = this.settings.wikiFolder + '/';
-    if (!path.startsWith(prefix) || !path.endsWith('.md')) return;
-    const rel = path.slice(prefix.length).replace(/\.md$/, '');
+    if (!path.endsWith('.md')) return;
+    // The link form: home-relative for a home page, the full vault path for
+    // a page in another wiki folder (`core/wiki-roots.ts`).
+    const rel = wikiRelPath(path, this.settings.wikiFolder);
     run.paths.add(rel);
     addCoCitationPage(run.graph, rel, edgesForPage(content, rel, run.paths, this.settings.wikiFolder));
   }
@@ -1349,8 +1512,18 @@ export class WikiEngine {
     } finally {
       this.triageContradictions = null;
       this.pendingMoves = [];
+      this.closeFilingRun(this.ingestStartedRun);
+      this.ingestStartedRun = false;
       this.endIngestion();
     }
+  }
+
+  /** Drop the filing step's run state and what it had for the log, so a
+   *  later run inherits none of it. */
+  private endFilingRun(): void {
+    this.pendingFilingFallbacks = [];
+    this.pendingIgnoredWikiFolders = [];
+    this.filingRun = undefined;
   }
 
   /**
@@ -1387,7 +1560,7 @@ export class WikiEngine {
         analysis,
         extractBody(rawSource),
         wikiLang,
-        buildStubIdentityResolver(pages, this.settings.wikiFolder),
+        buildStubIdentityResolver(pages, this.settings.wikiFolder, this.getWikiRootPaths().slice(1)),
       );
       // `!table.applied` (no language profile) falls through to the serial
       // path, which reports the missing profile itself.
@@ -1535,11 +1708,13 @@ export class WikiEngine {
     {
       const pages = await this.getExistingWikiPages();
       const resolvePath = buildVaultResolver({ wikiFolder: this.settings.wikiFolder, pages });
-      const prefix = this.settings.wikiFolder + '/';
-      const relOf = (path: string) => path.slice(prefix.length).replace(/\.md$/, '');
+      // Home pages are home-relative; a page in another wiki folder keeps its
+      // full vault path, the same form `buildVaultResolver` returns.
+      const relOf = (path: string) => wikiRelPath(path, this.settings.wikiFolder);
       const titleByRel = new Map(pages.map(p => [relOf(p.path), p.title]));
       const folders = (this.settings.watchedFolders ?? []).map(w => w.trim()).filter(Boolean);
       const configDir = this.app.vault.configDir;
+      const wikiFolders = this.getWikiRootPaths();
       const noteTitles = folders.length === 0 ? [] : this.app.vault.getMarkdownFiles()
         // Issue #872 — this list answers "which note names already exist?", not
         // "which files may be ingested?". A file the user excluded from
@@ -1547,7 +1722,7 @@ export class WikiEngine {
         // true link, so the exclusion list must not remove it here. The
         // function that answers the ingest question is a different one
         // (`isIngestableSource`), and it consults the exclusion list.
-        .filter(f => folders.some(w => isInSourceScope(f.path, w, false, this.settings.wikiFolder, configDir)))
+        .filter(f => folders.some(w => isInSourceScope(f.path, w, false, wikiFolders, configDir)))
         .map(f => f.basename);
       // Issue #729 Phase 1 (M0): the model-independent floor. Candidates come from
       // the vault's own link structure via the graph `build-graph` already produces,
@@ -2095,6 +2270,9 @@ export class WikiEngine {
     // A batch context is what a folder or file-list ingest has; a single file is
     // the command that hands one path to `ingestSource`.
     this.ctx.granularity = resolveGranularity(this.settings, ingestModeOf(opts?.batchCtx));
+    // The filing step's run state: wiki folders computed once, fresh claims;
+    // or the run of a conversation save that is open now, joined.
+    this.ingestStartedRun = await this.openFilingRun(opts?.interactive === true || opts?.userStarted === true);
 
     // Setup cancellation support
     // v1.25.0 PR3 follow-up #7 (Bug C): AbortController / onIngestionStart
@@ -2145,12 +2323,14 @@ export class WikiEngine {
 
     const plannedPaths: string[] = [];
     const preserveCase = this.settings.slugCase === 'preserve';
-    for (const entity of analysis.entities) {
-      plannedPaths.push(normalizePath(`${this.settings.wikiFolder}/entities/${slugify(entity.name, preserveCase)}.md`));
-    }
-    for (const concept of analysis.concepts) {
-      plannedPaths.push(normalizePath(`${this.settings.wikiFolder}/concepts/${slugify(concept.name, preserveCase)}.md`));
-    }
+    // An existing page in another wiki folder is linked where it is
+    // (`core/wiki-roots.ts`); a new page is planned in the home folder.
+    const roots = this.getWikiRootPaths();
+    const exists = (p: string) => this.app.vault.getAbstractFileByPath(normalizePath(p)) !== null;
+    const plan = (sub: 'entities' | 'concepts', name: string) =>
+      normalizePath(plannedPagePath(this.settings.wikiFolder, roots, sub, slugify(name, preserveCase), exists));
+    for (const entity of analysis.entities) plannedPaths.push(plan('entities', entity.name));
+    for (const concept of analysis.concepts) plannedPaths.push(plan('concepts', concept.name));
     // S135: stub pages will exist too — planned like any page, so links
     // the summary makes to their names land on the canonical path.
     for (const stub of stubPlan) {
@@ -2234,6 +2414,7 @@ export class WikiEngine {
       const stubResult = await createDissentStubs(
         {
           wikiFolder: this.settings.wikiFolder,
+          otherRoots: this.getWikiRootPaths().slice(1),
           preserveCase,
           normalizePath,
           fileExists: (p) => this.app.vault.getAbstractFileByPath(p) !== null,
@@ -2242,7 +2423,7 @@ export class WikiEngine {
           // identity writer's tags do (create/merge/related) — the full
           // vocabulary, not the domains view: `item.type` is an identity
           // value and may be a flat settings term.
-          vocabulary: activeVocabulary(this.app, this.settings),
+          vocabulary: activeVocabulary(this.app, this.settings, undefined, this.heldRoots()),
         },
         stubPlan,
         sourceSlug,
@@ -2295,6 +2476,9 @@ export class WikiEngine {
    * the pages are already on disk.
    */
   async repointLinksAfterRun(pagePaths: string[]): Promise<{ pages: number; links: number }> {
+    // The run's pages are written now: add the aliases the filing step
+    // queued for a page that was not written when another spelling reused it.
+    if (this.filingRun) await applyQueuedAliases(this.ctx, this.filingRun);
     const paths = [...new Set(pagePaths)].filter(p => p.endsWith('.md'));
     const result = { pages: 0, links: 0 };
     if (paths.length === 0) return result;
@@ -2376,7 +2560,7 @@ export class WikiEngine {
 
     const createdPagesList = plannedPaths.length > 0
       ? plannedPaths.map(p => {
-          const relPath = p.replace(this.settings.wikiFolder + '/', '').replace('.md', '');
+          const relPath = wikiRelPath(p, this.settings.wikiFolder);
           const name = relPath.split('/').pop() || relPath;
           return `- [[${relPath}|${name}]]`;
         }).join('\n')
@@ -2706,6 +2890,7 @@ export class WikiEngine {
 
         // File genuinely does not appear to exist — attempt to create it.
         console.debug(`Attempt ${attempt + 1}: File not found, creating:`, path);
+        await this.ensureParentFolder(path);
         await this.app.vault.create(path, content);
         console.debug('Create success:', path);
         return 'created';
@@ -2859,7 +3044,8 @@ export class WikiEngine {
 
   // Issue #103: delete empty stubs without running full lint pipeline
   async deleteEmptyStubs(wikiFolder: string): Promise<DeleteEmptyStubsResult> {
-    return deleteEmptyStubs(this.ctx, wikiFolder);
+    // The home folder stands for the whole wiki: every wiki folder is swept.
+    return deleteEmptyStubs(this.ctx, wikiFolder === this.settings.wikiFolder ? this.getWikiRootPaths() : wikiFolder);
   }
 
   async linkOrphanPage(orphanPath: string): Promise<string[]> {
@@ -2875,7 +3061,17 @@ export class WikiEngine {
   // ---- Conversation ingestion delegation ----
 
   async ingestConversation(history: ConversationHistory): Promise<IngestReport> {
-    return this.conversationIngestor.ingestConversation(history);
+    // One filing run for the conversation's pages, as a file ingest has: the
+    // folders computed once, one claim per name, the queued aliases. The user
+    // started it from the query view, so the filing step may ask. Nothing
+    // stops a save during a file ingest: then it joins that run, and the run
+    // ends when the last of the two leaves.
+    const started = await this.openFilingRun(true);
+    try {
+      return await this.conversationIngestor.ingestConversation(history);
+    } finally {
+      this.closeFilingRun(started);
+    }
   }
 
   formatConversation(history: ConversationHistory): string {
@@ -2894,11 +3090,16 @@ export class WikiEngine {
     // v1.25.1 Phase C-PR1.8 (Efficiency #2): one getMarkdownFiles() call
     // + 3 prefix filters (was 3 separate calls — each rebuilds the vault
     // file index). On a 5K-page vault this saves ~30-150ms per regen.
+    //
+    // One wiki across several folders: entities and concepts come from every
+    // wiki folder, home first; sources live in the home folder only.
+    const roots = this.getWikiRootPaths();
     const prefix = `${this.settings.wikiFolder}/`;
-    const allWikiPages = this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(prefix));
-    const entities = allWikiPages.filter(f => f.path.startsWith(`${prefix}entities/`));
-    const concepts = allWikiPages.filter(f => f.path.startsWith(`${prefix}concepts/`));
-    const sources = allWikiPages.filter(f => f.path.startsWith(`${prefix}sources/`));
+    const markdown = this.app.vault.getMarkdownFiles();
+    const inRoots = (sub: string) => roots.flatMap(r => markdown.filter(f => f.path.startsWith(`${r}/${sub}/`)));
+    const entities = roots.length > 1 ? inRoots('entities') : markdown.filter(f => f.path.startsWith(`${prefix}entities/`));
+    const concepts = roots.length > 1 ? inRoots('concepts') : markdown.filter(f => f.path.startsWith(`${prefix}concepts/`));
+    const sources = markdown.filter(f => f.path.startsWith(`${prefix}sources/`));
 
     const totalPages = entities.length + concepts.length + sources.length;
     if (totalPages === 0) {
@@ -2927,8 +3128,32 @@ export class WikiEngine {
     this.pendingUnanswered = [];
     const moves = this.pendingMoves;
     this.pendingMoves = [];
-    return this.logWriter.appendIngest(operation, analysis, contradictions, metrics, staged, moves);
+    const filingFallbacks = this.pendingFilingFallbacks;
+    this.pendingFilingFallbacks = [];
+    const ignoredWikiFolders = this.pendingIgnoredWikiFolders;
+    this.pendingIgnoredWikiFolders = [];
+    return this.logWriter.appendIngest(operation, analysis, contradictions, metrics, staged, moves, filingFallbacks, ignoredWikiFolders);
   }
+
+  /**
+   * "Ask me" filing: show the model's pick with the other wiki folders. The
+   * page factory may resolve pages in parallel, so the modals are chained and
+   * open one at a time. Without a way to show a modal (no `onConfirmFiling`
+   * set), the pick stands.
+   */
+  private confirmFiling(request: FilingConfirmRequest): Promise<string | null> {
+    const show = this.onConfirmFiling;
+    if (!show) return Promise.resolve(null);
+    // A run cancelled while this one waited its turn shows nothing.
+    const turn = (): Promise<string | null> => (request.signal?.aborted ? Promise.resolve(null) : show(request));
+    const next = this.filingConfirmChain.then(turn, turn);
+    this.filingConfirmChain = next.catch(() => undefined);
+    return next.catch(() => null);
+  }
+
+  /** Set by the plugin: opens the "ask me" filing modal. It closes the modal
+   *  and answers null when `request.signal` fires. */
+  onConfirmFiling: ((request: FilingConfirmRequest) => Promise<string | null>) | null = null;
 
   /** Append a lint-fix entry to the operation log. */
   async logLintFix(operation: string, details: string): Promise<void> {

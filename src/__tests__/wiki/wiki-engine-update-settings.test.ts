@@ -9,7 +9,7 @@
 // `__WIKI_FOLDER__` everywhere, and substitute the real folder at
 // render time only.
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../__support__/engine-context';
 import { createWikiEngineHarness } from '../__support__/wiki-engine-harness';
 import { assembleWikiContext } from '../../wiki/query-engine/pipeline/assemble-context';
@@ -116,6 +116,46 @@ describe('WikiEngine.updateSettings — Bug C 3.2 cache invalidation', () => {
     // wikiFolderChanged flag drives main.saveSettings() → leaf-walk.
     const currentSettings = (engine as unknown as { settings: Record<string, unknown> })['settings'];
     expect(engine.updateSettings({ ...currentSettings, wikiFolder: 'different' })).toBe(true);
+  });
+
+  // Review of PR #2, round 2, finding 4: a rows change is reported too.
+  it('a wiki folder rows change is told to onRootsChanged, another change is not', () => {
+    const engine = harness.engine as unknown as {
+      settings: Record<string, unknown>;
+      updateSettings: (s: unknown) => boolean;
+      onRootsChanged?: () => void;
+    };
+    const told = vi.fn();
+    engine.onRootsChanged = told;
+    const current = engine.settings;
+    expect(engine.updateSettings({ ...current, wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] })).toBe(false);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(engine.updateSettings({ ...engine.settings, model: 'other' })).toBe(false);
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  // Review of PR #2, round 3, finding 5: a description is in the cached roots
+  // (it goes to the filing prompt) but does not change which pages exist.
+  it('a description change refreshes the cached folders without reporting a roots change', () => {
+    const engine = harness.engine as unknown as {
+      settings: Record<string, unknown>;
+      updateSettings: (s: unknown) => boolean;
+      onRootsChanged?: () => void;
+      getWikiRoots: () => Array<{ path: string; description: string }>;
+    };
+    const rows = [{ id: 'r1', type: 'folder', value: 'test3' }];
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: rows });
+    expect(engine.getWikiRoots()[1]?.description).toBe('');
+    const told = vi.fn();
+    engine.onRootsChanged = told;
+
+    engine.updateSettings({ ...engine.settings, wikiFolderRows: [{ ...rows[0], description: 'Old notes' }] });
+    expect(told).not.toHaveBeenCalled();
+    expect(engine.getWikiRoots()[1]?.description).toBe('Old notes');
+
+    engine.updateSettings({ ...engine.settings, wikiHomeDescription: 'Main' });
+    expect(told).not.toHaveBeenCalled();
+    expect(engine.getWikiRoots()[0]?.description).toBe('Main');
   });
 
   it('returns false when wikiFolder is unchanged', async () => {

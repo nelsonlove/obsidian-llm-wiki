@@ -4,8 +4,9 @@ import { PROMPTS } from '../../prompts';
 import { TOKENS_LINT_ORPHAN_FIX } from '../../constants';
 import { buildSystemPrompt, getSectionLabels } from '../system-prompts';
 import { parseJsonResponse } from '../../core/json';
-import { cleanWikiIndex, normalizeLLMPath } from '../../core/prompt-builders';
+import { cleanWikiIndex, normalizeLLMPath, vaultPageExists } from '../../core/prompt-builders';
 import { resolveModelForTask } from '../../core/model-resolver';
+import { heldWikiRootPaths } from '../../core/wiki-roots';
 import {
   buildOrphanLinkPrompt,
   validateOrphanLinkTarget,
@@ -51,7 +52,7 @@ export async function linkOrphanPage(
         ctx.settings,
         ctx.getSchemaContext,
         'lint',
-        activeVocabularyLists(ctx.app, ctx.settings)
+        activeVocabularyLists(ctx.app, ctx.settings, ctx)
       ),
       messages: [{ role: 'user', content: prompt }],
       response_format: { type: 'json_object', schema: LinkOrphanSchema },
@@ -68,7 +69,7 @@ export async function linkOrphanPage(
         ctx.settings,
         ctx.getSchemaContext,
         'lint',
-        activeVocabularyLists(ctx.app, ctx.settings)
+        activeVocabularyLists(ctx.app, ctx.settings, ctx)
       ),
       messages: [{ role: 'user', content: prompt }],
       response_format: { type: 'json_object' },
@@ -85,12 +86,15 @@ export async function linkOrphanPage(
   // any of them is the same link, and the label is only presentation.
   const orphanSpellings = orphanLinkSpellings(orphanPath, ctx.settings.wikiFolder);
 
+  // Every wiki folder: the index lists pages from all of them (`core/wiki-roots.ts`).
+  const wikiRoots = heldWikiRootPaths(ctx);
   for (const related of result.related_pages) {
     // Defense: normalize any hardcoded "wiki/" prefix from LLM response
-    related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder);
+    related.page_path = normalizeLLMPath(related.page_path, ctx.settings.wikiFolder, wikiRoots, vaultPageExists(ctx.app.vault));
     const fullPath = normalizeOrphanPagePath(
       related.page_path,
-      ctx.settings.wikiFolder
+      ctx.settings.wikiFolder,
+      wikiRoots,
     );
     const relatedContent = await ctx.tryReadFile(fullPath);
     if (!relatedContent) continue;

@@ -100,7 +100,8 @@ export async function createOrUpdatePage(
   // Issue #446: `info.type` is the term this page will carry as its own `tags:`
   // (see the generation template), so it is like-for-like with the candidate
   // pages' tags and needs no new read at the note.
-  const result = await resolvePagePath(ctx, info.name, pageType, info.summary, info.type ? [info.type] : undefined);
+  // The source note's path lets the filing step read its `wiki-folder:`.
+  const result = await resolvePagePath(ctx, info.name, pageType, info.summary, info.type ? [info.type] : undefined, { sourcePath: sourceFile.path });
   if (result.path === null) {
     // Nothing was written: the resolver reached no decision it could act on.
     return { ...result, created: false };
@@ -234,7 +235,7 @@ export async function createNewPage(
       pagePath: path,
       // S138: the birth path writes only vocabulary-carried nested values —
       // retained leaks would legitimize themselves via the wiki harvest.
-      domainVocabulary: activeVocabulary(ctx.app as never, ctx.settings, pageType),
+      domainVocabulary: activeVocabulary(ctx.app as never, ctx.settings, pageType, ctx),
     });
     const labels = getSectionLabels(ctx.settings);
     // Re-assert the known section labels before the link corrector runs, so a

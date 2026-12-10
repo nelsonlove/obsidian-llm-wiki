@@ -7,6 +7,7 @@ import { parseFrontmatter } from '../../../core/frontmatter';
 import { LINT_PREP_BATCH_READ } from '../../../constants';
 import { LintPhaseContext, ScannerPage } from '../types';
 import { isInFolderScope } from '../../../core/folder-scope';
+import { heldWikiContentFolders } from '../../../core/wiki-roots';
 import { buildKnownTargets } from '../scanners';
 
 export interface PreparationResult {
@@ -22,8 +23,11 @@ export interface PreparationResult {
 export async function runPreparationPhase(
   ctx: LintPhaseContext,
 ): Promise<PreparationResult> {
+  // Every wiki folder, home first (`core/wiki-roots.ts`): lint scans one wiki.
+  // In another wiki folder only entities/ and concepts/ are wiki pages.
+  const wikiRoots = heldWikiContentFolders(ctx);
   const wikiFiles = ctx.app.vault.getMarkdownFiles()
-    .filter(f => isInFolderScope(f.path, ctx.settings.wikiFolder, false) &&
+    .filter(f => wikiRoots.some(r => isInFolderScope(f.path, r, false)) &&
                  !f.path.includes('index.md') &&
                  !f.path.includes('log.md') &&
                  !f.path.includes('/schema/') &&

@@ -40,6 +40,7 @@ import { Setting, Notice } from 'obsidian';
 import type { LLMWikiSettingTab } from '../settings';
 import { NOTICE_SHORT } from '../../constants';
 import { FolderSuggestModal } from '../modals';
+import { getWikiRootPaths } from '../../core/wiki-roots';
 import type { LLMWikiSettings } from '../../types';
 
 /**
@@ -104,7 +105,7 @@ export function renderAutoMaintainSection(tab: LLMWikiSettingTab, containerEl: H
         .setButtonText(tab.getText('addWatchedFolderButton'))
         .setCta()
         .onClick(() => {
-          new FolderSuggestModal(tab.app, tempSettings.wikiFolder, (folder) => {
+          new FolderSuggestModal(tab.app, getWikiRootPaths(tab.app, tempSettings), (folder) => {
             const folderPath = folder.path.endsWith('/') ? folder.path : `${folder.path}/`;
             if (!tempSettings.watchedFolders.includes(folderPath)) {
               tempSettings.watchedFolders.push(folderPath);

@@ -26,6 +26,7 @@ import { getText } from '../core/i18n';
 import { slugify } from '../core/slug';
 import { pageBelongsToNote } from '../core/ingest-state';
 import { isIngestableSource } from '../core/folder-scope';
+import { getWikiRootPaths } from '../core/wiki-roots';
 import { makeUserIgnorePredicate } from '../core/user-ignore';
 import { COMPATIBLE_SOURCE_EXTENSIONS, NOTICE_NORMAL, NOTICE_ERROR } from '../constants';
 import { FileSuggestModal, FolderSuggestModal, MultiFileSuggestModal, IngestReportModal } from '../ui/modals';
@@ -89,7 +90,7 @@ export const ingestCommands = {
       return;
     }
 
-    new FileSuggestModal(this.app, this.settings.wikiFolder, (file: TFile) => {
+    new FileSuggestModal(this.app, getWikiRootPaths(this.app, this.settings), (file: TFile) => {
       // B2.5 follow-up (v1.26.3 PATCH): 'Ingesting: <file>' was hardcoded
       // English — route through getText so the Toast honors the locale.
       this.showProgressFor(ProgressScope.IngestManual,
@@ -133,7 +134,7 @@ export const ingestCommands = {
       return;
     }
 
-    new FolderSuggestModal(this.app, this.settings.wikiFolder, (folder) => {
+    new FolderSuggestModal(this.app, getWikiRootPaths(this.app, this.settings), (folder) => {
       const allowedExts: readonly string[] = COMPATIBLE_SOURCE_EXTENSIONS;
       // v1.25.10 PATCH Issue #364 (consolidated with DocTpoint PR #370):
       // scope on the folder boundary, not on a bare string prefix. The
@@ -146,13 +147,15 @@ export const ingestCommands = {
       // deliberately do not, because a file the user selected by hand is a decision
       // rather than something to filter.
       const isUserIgnored = makeUserIgnorePredicate(this.app.metadataCache);
+      // Every wiki folder is plugin output, not a source (`core/wiki-roots.ts`).
+      const wikiFolders = getWikiRootPaths(this.app, this.settings);
       const files = this.app.vault.getFiles()
         .filter(f => allowedExts.includes(f.extension.toLowerCase()))
         .filter(f => isIngestableSource(
           f.path,
           folder.path,
           folder.isRoot(),
-          this.settings.wikiFolder,
+          wikiFolders,
           this.app.vault.configDir,
           isUserIgnored,
         ));
@@ -260,7 +263,9 @@ export const ingestCommands = {
         }
         this.batchProgress = { current: i + 1, total: ingestCount };
         this.showProgressFor(ProgressScope.IngestManual, `[${i + 1}/${ingestCount}] ${file.basename}`);
-        await this.wikiEngine.ingestSource(file, { batchCtx });
+        // User-started (folder, picker, queue): "ask me" filing may ask, but a
+        // duplicate still skips without a prompt (`interactive` stays off).
+        await this.wikiEngine.ingestSource(file, { batchCtx, userStarted: true });
         if (this.wikiEngine.wasCancelled) {
           if (jobId) {
             this.ingestQueue.complete(jobId, false, 'Cancelled by user');

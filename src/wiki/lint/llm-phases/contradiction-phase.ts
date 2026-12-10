@@ -20,6 +20,7 @@
 import { TEXTS } from '../../../texts';
 import { getText } from '../../../core/i18n';
 import type { LintPhaseContext } from '../types';
+import { wikiRelPath } from '../../../core/wiki-roots';
 
 export interface ContradictionItem {
   path: string;
@@ -60,7 +61,7 @@ export function formatContradictionReport(
   lines.push(`- ${t.lintContradictionOpen.replace('{count}', String(remaining.length))}`);
   lines.push('');
   for (const c of remaining) {
-    const relPath = c.path.replace(wikiFolder + '/', '').replace('.md', '');
+    const relPath = wikiRelPath(c.path, wikiFolder);
     const statusLabel = c.status === 'detected' ? t.lintContradictionStatusDetected : c.status;
     lines.push(t.lintContradictionItem
       .replace('{status}', statusLabel)

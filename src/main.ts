@@ -1,4 +1,4 @@
-import { Plugin, Notice } from 'obsidian';
+import { Plugin, Notice, TFolder, type TAbstractFile } from 'obsidian';
 
 import {
   LLMWikiSettings,
@@ -45,7 +45,7 @@ import { IngestQueue } from './core/ingest-queue';
 import { decideProgressDisplay, noticeWithStage, ProgressScope } from './core/progress-notification';
 import { WikiEngine } from './wiki/wiki-engine';
 import { QueryView, VIEW_TYPE_QUERY } from './wiki/query-engine';
-import { IngestReportModal, ConfirmModal } from './ui/modals';
+import { IngestReportModal, ConfirmModal, FilingConfirmModal, filingConfirmBody } from './ui/modals';
 import { SchemaManager } from './schema/schema-manager';
 import { AutoMaintainManager } from './schema/auto-maintain';
 
@@ -143,6 +143,8 @@ export class LLMWikiPlugin extends Plugin {
       (typeof activeWindow !== 'undefined' ? activeWindow.crypto : undefined)?.subtle
     );
 
+    this.registerWikiRootEvents();
+
     // #164: when an interactive ingest hits a duplicate, ask the user whether to
     // re-ingest. Folder/watcher ingests leave this unused and auto-skip.
     this.wikiEngine.onConfirmReingest = (file) => new Promise<boolean>((resolve) => {
@@ -153,6 +155,24 @@ export class LLMWikiPlugin extends Plugin {
         confirmText: getText(lang, 'reingestConfirmYes'),
         cancelText: getText(lang, 'reingestConfirmNo'),
         onChoice: resolve,
+      }).open();
+    });
+
+    // "Ask me" filing (one wiki across several folders): the engine asks only
+    // when the `wikiFilingAskMe` setting is on, and opens one modal at a time.
+    this.wikiEngine.onConfirmFiling = (request) => new Promise<string | null>((resolve) => {
+      const lang = this.settings.language;
+      new FilingConfirmModal(this.app, {
+        pick: request.pick,
+        folders: request.folders,
+        texts: {
+          title: getText(lang, 'wikiFilingModalTitle'),
+          body: filingConfirmBody(lang, request.pageType, request.name),
+          suggested: getText(lang, 'wikiFilingModalSuggested'),
+          confirm: getText(lang, 'wikiFilingModalConfirm'),
+        },
+        onChoice: resolve,
+        signal: request.signal,
       }).open();
     });
 
@@ -363,6 +383,33 @@ export class LLMWikiPlugin extends Plugin {
     if (changed) void this.saveSettings();
   }
 
+  /**
+   * One wiki across several folders: the engine caches which folders are wiki
+   * folders between runs. A folder made, removed or renamed can change that
+   * (a glob or regex row may now match it), so the engine computes them
+   * again. Whenever the wiki folders change (a folder event, or a settings
+   * change from any caller), the engine tells `onRootsChanged`, and the query
+   * graphs, which hold the old pages, are dropped.
+   *
+   * The handlers are registered when the layout is ready, as the watcher's
+   * are (`schema/auto-maintain.ts`): while the vault loads it fires `create`
+   * for every folder, and each one would compute the wiki folders again over
+   * the whole folder list. Folders a cache built during that load did not
+   * see are picked up by the one computation made when the layout is ready.
+   */
+  registerWikiRootEvents(): void {
+    if (this.wikiEngine) this.wikiEngine.onRootsChanged = () => this.invalidateAllQueryGraphs();
+    const onFolder = (file: TAbstractFile): void => {
+      if (file instanceof TFolder) this.wikiEngine?.invalidateWikiRoots();
+    };
+    this.app.workspace.onLayoutReady(() => {
+      this.wikiEngine?.invalidateWikiRoots();
+      this.registerEvent(this.app.vault.on('create', onFolder));
+      this.registerEvent(this.app.vault.on('delete', onFolder));
+      this.registerEvent(this.app.vault.on('rename', onFolder));
+    });
+  }
+
   async saveSettings() {
     // #1016: a field the plugin derives at runtime is not written. `llmReady` is
     // measured on every load (`loadSettings`), so a copy on disk can only ever be
@@ -373,10 +420,9 @@ export class LLMWikiPlugin extends Plugin {
     if (this.wikiEngine) {
       const wikiFolderChanged = this.wikiEngine.updateSettings(this.settings);
       console.debug('[saveSettings] wikiEngine provider updated to:', this.settings.provider);
-      if (wikiFolderChanged) {
-        this.invalidateAllQueryGraphs();
-        this.checkQueryHistoryForStaleFolders();
-      }
+      // A home-folder or rows change dropped the query graphs already,
+      // through the engine's `onRootsChanged` (registerWikiRootEvents).
+      if (wikiFolderChanged) this.checkQueryHistoryForStaleFolders();
     }
     if (this.autoMaintainManager) {
       this.autoMaintainManager.settings = this.settings;

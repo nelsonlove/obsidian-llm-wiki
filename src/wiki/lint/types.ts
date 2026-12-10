@@ -82,6 +82,9 @@ export interface LintPhaseContext {
     getExistingWikiPages: () => Promise<WikiPageRef[]>;
     tryReadFile: (path: string) => Promise<string | null>;
     getOpenContradictions: () => Promise<Array<{ path: string; status: string; claim: string }>>;
+    /** The wiki folders, home first, as the engine caches them. Optional:
+     *  without it they are computed from the settings. */
+    getWikiRootPaths?: () => string[];
   };
   checkCancelled: () => void;
   stageNotice: {

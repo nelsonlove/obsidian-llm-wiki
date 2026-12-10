@@ -5,6 +5,7 @@ import {
   ProgrammaticFindings, DuplicateResult
 } from './types';
 import type { HubLinkDensityIssue } from './scanners';
+import { wikiRelPath } from '../../core/wiki-roots';
 
 export interface ReportInput {
   settings: LLMWikiSettings;
@@ -294,7 +295,7 @@ function buildReportSections(input: SectionsInput): LintReportSection[] {
     sourcesNormalizedFiles, sourcesNormalizedEntries, sourceDriftIssues,
     contradictionMarkerIssues, crystallizedHubs, hasNoFindings,
   } = input;
-  const rel = (path: string) => path.replace(folder + '/', '').replace('.md', '');
+  const rel = (path: string) => wikiRelPath(path, folder);
   const sections: LintReportSection[] = [];
   const add = (section: LintReportSection | null): void => {
     if (section !== null) sections.push(section);
@@ -529,7 +530,7 @@ function buildSourceDriftSections(
   t: (typeof TEXTS)[keyof typeof TEXTS],
   folder: string,
 ): Array<ReportPart & { id: LintSectionId }> {
-  const relOf = (p: string) => p.replace(folder + '/', '').replace('.md', '');
+  const relOf = (p: string) => wikiRelPath(p, folder);
   const section = (
     rows: readonly import('./scanners').SourceDriftIssue[],
     id: LintSectionId,
@@ -565,7 +566,7 @@ function buildCrystallizedHubsSection(
   let out = `## ${heading}\n\n`;
   out += `${t.lintCrystallizedHubsIntro.replace('{topN}', String(RETIREMENT_HUB_TOP_N))}\n\n`;
   for (const hub of hubs) {
-    const rel = hub.path.replace(folder + '/', '').replace('.md', '');
+    const rel = wikiRelPath(hub.path, folder);
     out += `- ${t.lintCrystallizedHubRow
       .replace('{path}', rel)
       .replace('{degree}', String(hub.degree))

@@ -18,6 +18,7 @@
 import type { TFile } from 'obsidian';
 import { computeSlug } from './slug';
 import { isInFolderScope } from './folder-scope';
+import { parseFrontmatter } from './frontmatter';
 
 /**
  * The minimum `app.vault` surface used by `normalizeSourcesInFolder`.
@@ -237,20 +238,33 @@ export function fixPollutedSources(
  * errors via the underlying `vault.process` and `vault.read` paths the
  * caller already supplied — the original inline loop did the same.
  */
+/** The plugin's marks on a page it wrote: its stub marker or `generation_complete`. */
+function pluginWrote(content: string): boolean {
+  const fm = parseFrontmatter(content);
+  return fm !== null && (fm.stub === true || fm.stub === 'true' || 'generation_complete' in fm);
+}
+
 export async function normalizeSourcesInFolder(
   app: { vault: VaultLike },
   wikiFolder: string,
-  preserveCase: boolean
+  preserveCase: boolean,
+  /** The other wiki content folders (`wikiContentFolders` minus home).
+   *  Their `sources:` links still point at the home folder's sources/. */
+  extraFolders: readonly string[] = [],
 ): Promise<{ filesCleaned: number; entriesCleaned: number }> {
   let filesCleaned = 0;
   let entriesCleaned = 0;
   try {
+    const scopes = [wikiFolder, ...extraFolders];
     const wikiFiles = app.vault.getMarkdownFiles()
-      .filter(f => isInFolderScope(f.path, wikiFolder, false));
+      .filter(f => scopes.some(s => isInFolderScope(f.path, s, false)));
     let polluted = 0;
     for (const file of wikiFiles) {
       const content = await app.vault.read(file);
       if (!scanPollutedSources(content, wikiFolder, preserveCase)) continue;
+      // Outside the home folder the folder is the user's own: only a page
+      // the plugin wrote is touched, as deleteEmptyStubs decides it.
+      if (!isInFolderScope(file.path, wikiFolder, false) && !pluginWrote(content)) continue;
       polluted += 1;
       const { fixed, content: fixedContent } = fixPollutedSources(content, wikiFolder, preserveCase);
       if (fixed > 0) {

@@ -13,6 +13,7 @@ import { normalizeQuote, isQuoteGrounded } from './utils';
 import { isStubPage } from '../page-factory/stub-page';
 import { LLMWikiSettings } from '../../types';
 import { linkReducedBody } from '../../core/ingest-state';
+import { wikiRelPath } from '../../core/wiki-roots';
 
 export interface ScannerPage {
   path: string;
@@ -191,7 +192,7 @@ export function scanDeadLinks(
           sluggedTarget !== target &&
           (knownTargets.has(sluggedTarget) || knownTargetsLower.has(sluggedTarget.toLowerCase()));
         if (!isSlugMatch) {
-          const source = path.replace(wikiFolder + '/', '').replace('.md', '');
+          const source = wikiRelPath(path, wikiFolder);
           const key = `${source}::${target}`;
           if (!seen.has(key)) {
             seen.add(key);
@@ -213,7 +214,7 @@ export function scanOrphans(
   const incomingLinks = new Map<string, string[]>();
   const linkRegex = /\[\[([^\]|#]+)(?:[|#][^\]]+)?\]\]/g;
   for (const { path, content } of pageMap.values()) {
-    const sourceRel = path.replace(wikiFolder + '/', '').replace('.md', '');
+    const sourceRel = wikiRelPath(path, wikiFolder);
     // #827: an incoming link written as a code example does not un-orphan a page.
     const scannable = maskCodeRegions(content);
     let match: RegExpExecArray | null;
@@ -233,9 +234,11 @@ export function scanOrphans(
     // graph would count it — but it is never an orphan.
     if (isStubPage(fm)) continue;
     const aliases = Array.isArray(fm?.aliases) ? fm.aliases : [];
-    const relPath = path.replace(wikiFolder + '/', '').replace('.md', '');
+    const relPath = wikiRelPath(path, wikiFolder);
     const nameWithoutExt = basename.replace('.md', '');
-    const forms = [basename, nameWithoutExt, relPath, ...aliases];
+    // The full vault path too: with more than one wiki folder a home page is
+    // linked by it (`wikiRelPath`).
+    const forms = [basename, nameWithoutExt, relPath, path.replace(/\.md$/, ''), ...aliases];
     const parts = relPath.split('/');
     for (let i = 1; i < parts.length; i++) {
       const subPath = parts.slice(i).join('/');
@@ -302,6 +305,13 @@ function extractSourceBody(content: string): string {
  * Returns a sorted list of ungrounded issues. No file IO, no LLM.
  */
 
+/** Whether a path is wiki content: the home folder, or one of the other wiki
+ *  content folders (another wiki folder's entities/ and concepts/). */
+function inWikiContent(wikiFolder: string, otherContentFolders: readonly string[]): (path: string) => boolean {
+  const prefixes = [wikiFolder, ...otherContentFolders].map(f => `${f}/`);
+  return path => prefixes.some(p => path.startsWith(p));
+}
+
 // Shared with collectCitedRawNoteTargets — same line shape the scanner parses.
 const MENTION_LINE_REGEX = /^[-*]\s+"([^"]+)"(?:\s*[—-]\s*\[\[([^\]]+)\]\])?\s*$/gm;
 
@@ -315,10 +325,13 @@ export function collectCitedRawNoteTargets(
   pageMap: Map<string, ScannerPage>,
   wikiFolder: string,
   mentionsLabel: string = 'Mentions in Source',
+  /** The other wiki content folders (`wikiContentFolders` minus home). */
+  otherContentFolders: readonly string[] = [],
 ): string[] {
   const targets = new Set<string>();
+  const inWiki = inWikiContent(wikiFolder, otherContentFolders);
   for (const [path, page] of pageMap) {
-    if (!path.startsWith(wikiFolder + '/')) continue;
+    if (!inWiki(path)) continue;
     const mentionsBlock = extractMentionsSection(page.content, mentionsLabel);
     if (!mentionsBlock) continue;
     MENTION_LINE_REGEX.lastIndex = 0;
@@ -340,8 +353,11 @@ export function scanQuoteGrounding(
   sourceMap: Map<string, ScannerPage>,
   wikiFolder: string,
   mentionsLabel: string = 'Mentions in Source',
+  /** The other wiki content folders (`wikiContentFolders` minus home). */
+  otherContentFolders: readonly string[] = [],
 ): QuoteGroundingIssue[] {
   const issues: QuoteGroundingIssue[] = [];
+  const inWiki = inWikiContent(wikiFolder, otherContentFolders);
 
   // E2/E3: pre-build source-body lookup + pre-normalize once for legacy fallback.
   // Avoids re-stripping frontmatter per quote and re-normalizing per source per quote.
@@ -354,7 +370,7 @@ export function scanQuoteGrounding(
   }
 
   for (const [path, page] of pageMap) {
-    if (!path.startsWith(wikiFolder + '/')) continue;
+    if (!inWiki(path)) continue;
 
     const mentionsBlock = extractMentionsSection(page.content, mentionsLabel);
     if (!mentionsBlock) continue;

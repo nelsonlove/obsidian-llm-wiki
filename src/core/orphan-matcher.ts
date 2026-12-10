@@ -192,8 +192,11 @@ export function buildOrphanLinkUpdate(
  */
 export function normalizeOrphanPagePath(
   pagePath: string,
-  wikiFolder: string
+  wikiFolder: string,
+  /** Every wiki folder (`core/wiki-roots.ts`): a path in another one is kept. */
+  roots?: readonly string[],
 ): string {
+  if (roots?.some(r => r.length > 0 && pagePath.startsWith(`${r}/`))) return pagePath;
   return pagePath.startsWith(`${wikiFolder}/`)
     ? pagePath
     : `${wikiFolder}/${pagePath}`;

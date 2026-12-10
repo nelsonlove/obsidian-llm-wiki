@@ -14,9 +14,10 @@ const isCompatibleSource = (f: TFile): boolean =>
 
 export class FileSuggestModal extends FuzzySuggestModal<TFile> {
   onSelect: (file: TFile) => void;
-  private wikiFolder: string;
+  /** The home wiki folder, or every wiki folder (`core/wiki-roots.ts`). */
+  private wikiFolder: string | readonly string[];
 
-  constructor(app: App, wikiFolder: string, onSelect: (file: TFile) => void) {
+  constructor(app: App, wikiFolder: string | readonly string[], onSelect: (file: TFile) => void) {
     super(app);
     this.wikiFolder = wikiFolder;
     this.onSelect = onSelect;
@@ -45,9 +46,10 @@ export class FileSuggestModal extends FuzzySuggestModal<TFile> {
 
 export class FolderSuggestModal extends FuzzySuggestModal<TFolder> {
   onSelect: (folder: TFolder) => void;
-  private wikiFolder: string;
+  /** The home wiki folder, or every wiki folder (`core/wiki-roots.ts`). */
+  private wikiFolder: string | readonly string[];
 
-  constructor(app: App, wikiFolder: string, onSelect: (folder: TFolder) => void) {
+  constructor(app: App, wikiFolder: string | readonly string[], onSelect: (folder: TFolder) => void) {
     super(app);
     this.wikiFolder = wikiFolder;
     this.onSelect = onSelect;

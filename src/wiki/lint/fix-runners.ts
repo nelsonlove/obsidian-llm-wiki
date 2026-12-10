@@ -21,6 +21,9 @@ import { stripLowDistinctivenessLinks, type HubLinkDensityIssue } from '../../co
 import { AliasGenerationLLMSchema, TagFixLLMSchema } from '../../llm-sdk/output-schemas';
 import { callLlm } from '../../core/llm-dispatch';
 import { LINT_WRITE_INTENT } from '../../types';
+// Only a leading home prefix is stripped: a wiki folder such as `archive/wiki`
+// keeps its full path.
+import { heldWikiRootPaths, resolveWikiRelPath, wikiRelPath } from '../../core/wiki-roots';
 
 // Issue #94: Status bar "click to cancel" already exists, but the fix-runner
 // functions in this module previously never received the AbortSignal. Each
@@ -78,7 +81,7 @@ export async function runAliasCompletion(
 
     const batchResults = await Promise.allSettled(
       batch.map(async (page) => {
-        const pageRel = page.path.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+        const pageRel = wikiRelPath(page.path, ctx.settings.wikiFolder);
         fixNotice.setMessage(t.lintAliasesFilling
           .replace('{current}', String(Math.min(i + batch.length, aliasDeficientPages.length)))
           .replace('{total}', String(aliasDeficientPages.length))
@@ -251,6 +254,7 @@ export async function runDeadLinkFixes(
   const concurrency = Math.max(1, ctx.settings.pageGenerationConcurrency ?? 1);
   const totalBatches = Math.ceil(unique.length / concurrency);
   console.debug(`[DeadLink] Starting dead-link fix — ${unique.length} links, concurrency=${concurrency}, batches=${totalBatches}`);
+  const wikiRoots = heldWikiRootPaths(ctx);
   try {
     for (let i = 0; i < unique.length; i += concurrency) {
       checkCancelled(signal);
@@ -267,7 +271,8 @@ export async function runDeadLinkFixes(
             const batchIdx = batchStart + idx;
             fixNotice.setMessage(t.lintFixProgress.replace('{current}', String(batchIdx + 1)).replace('{total}', String(unique.length)).replace('{target}', dl.target));
             console.debug(`lintFix: dead link ${batchIdx + 1}/${unique.length}: ${dl.source} -> ${dl.target}`);
-            const sourcePath = `${ctx.settings.wikiFolder}/${dl.source}.md`;
+            // A source in another wiki folder is already a full vault path.
+            const sourcePath = `${resolveWikiRelPath(dl.source, ctx.settings.wikiFolder, wikiRoots)}.md`;
             const result = await ctx.wikiEngine.fixDeadLink(sourcePath, dl.target);
             console.debug(`Dead link fix: ${dl.source} -> ${dl.target}: ${result}`);
             if (!result.includes(t.lintFixNoAction) && !result.startsWith('no action taken') && !result.startsWith('left as dead link')) {
@@ -371,7 +376,7 @@ export async function runOrphanFixes(
       const batchIdx = i;
       const batchResults = await Promise.allSettled(batch.map(async (orphan, idx) => {
         const currentIdx = batchIdx + idx;
-        const opRel = orphan.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+        const opRel = wikiRelPath(orphan, ctx.settings.wikiFolder);
         fixNotice.setMessage(t.lintLinkProgress
           .replace('{current}', String(currentIdx + 1))
           .replace('{total}', String(orphans.length))
@@ -391,7 +396,7 @@ export async function runOrphanFixes(
           }
         } else {
           const orphan = batch[j];
-          const opRel = orphan.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+          const opRel = wikiRelPath(orphan, ctx.settings.wikiFolder);
           const errMsg = r.reason instanceof Error ? r.reason.message : String(r.reason);
           console.error(`Failed to link orphan: ${orphan}`, r.reason);
           new Notice(t.lintLinkItemFailed.replace('{page}', opRel).replace('{error}', errMsg), NOTICE_ERROR);
@@ -442,8 +447,8 @@ export async function runDuplicateMerges(
       const batchIdx = i;
       const batchResults = await Promise.allSettled(batch.map(async (d, idx) => {
         const currentIdx = batchIdx + idx;
-        const sourceRel = d.source.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
-        const targetRel = d.target.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+        const sourceRel = wikiRelPath(d.source, ctx.settings.wikiFolder);
+        const targetRel = wikiRelPath(d.target, ctx.settings.wikiFolder);
         fixNotice.setMessage(t.lintMergeProgress
           .replace('{current}', String(currentIdx + 1))
           .replace('{total}', String(mergeable.length))
@@ -461,8 +466,8 @@ export async function runDuplicateMerges(
           results.push(`- ${d.source} → ${d.target}: ${result}`);
         } else {
           const d = batch[j];
-          const sourceRel = d.source.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
-          const targetRel = d.target.replace(ctx.settings.wikiFolder + '/', '').replace('.md', '');
+          const sourceRel = wikiRelPath(d.source, ctx.settings.wikiFolder);
+          const targetRel = wikiRelPath(d.target, ctx.settings.wikiFolder);
           const errMsg = r.reason instanceof Error ? r.reason.message : String(r.reason);
           console.error(`Failed to merge duplicates: ${d.source} → ${d.target}`, r.reason);
           new Notice(t.lintMergeItemFailed.replace('{source}', sourceRel).replace('{target}', targetRel).replace('{error}', errMsg), NOTICE_ERROR);
@@ -587,7 +592,7 @@ export async function runRetagViolations(
         // the closed form list next to the `Group/Value` view of it; the flat
         // identity types belong to entity and concept pages.
         const validVocab = v.pageType === 'entity' || v.pageType === 'concept'
-          ? activeVocabulary(ctx.app, ctx.settings, v.pageType)
+          ? activeVocabulary(ctx.app, ctx.settings, v.pageType, ctx)
           : [...getActiveSourceTags(ctx.settings), ...domainVocabulary(ctx.app, ctx.settings)];
 
         // #328 Phase 1 follow-up: the active tag vocabulary section is now

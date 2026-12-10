@@ -31,6 +31,7 @@
 import type { EntityInfo, ConceptInfo } from '../../types';
 import type { StubCandidate, StubIdentity } from '../../core/candidate-gate';
 import { slugify } from '../../core/slug';
+import { lookupName, newNameTiers, registerName } from '../../core/related-link-corrector';
 import { selectDomains } from '../../core/domain-axis';
 import { localDateStamp } from '../../core/format';
 import { serializeFrontmatter } from '../../core/frontmatter';
@@ -53,35 +54,43 @@ interface ExistingPageLike {
 export function buildStubIdentityResolver(
   pages: ExistingPageLike[],
   wikiFolder: string,
+  /** The other wiki folders, whose entities/ and concepts/ pages count too. */
+  otherRoots: readonly string[] = [],
 ): (name: string) => StubIdentity {
   const prefix = wikiFolder + '/';
-  const pathByTitle = new Map<string, string>();
-  const pathByAlias = new Map<string, string>();
-  const ambiguousTitles = new Set<string>();
-  const ambiguousAliases = new Set<string>();
-  const register = (raw: string, relPath: string, into: Map<string, string>, clash: Set<string>) => {
-    const s = slugify(raw, false);
-    if (!s) return;
-    const prev = into.get(s);
-    if (prev && prev !== relPath) { clash.add(s); return; }
-    into.set(s, relPath);
-  };
+  // Two tiers, as `buildVaultResolver` keeps them: a name the home folder
+  // holds once is a match even when another wiki folder holds it too.
+  const titles = newNameTiers();
+  const aliases = newNameTiers();
   for (const page of pages) {
-    if (!page.path.startsWith(prefix)) continue;
-    const relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
-    if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
-    register(page.title, relPath, pathByTitle, ambiguousTitles);
-    for (const alias of page.aliases ?? []) {
-      register(alias, relPath, pathByAlias, ambiguousAliases);
+    let relPath: string;
+    const home = page.path.startsWith(prefix);
+    if (home) {
+      relPath = page.path.slice(prefix.length).replace(/\.md$/, '');
+      if (!relPath.startsWith('entities/') && !relPath.startsWith('concepts/')) continue;
+    } else {
+      // A page in another wiki folder (`core/wiki-roots.ts`), by its full
+      // path as `buildVaultResolver` registers it: only its entities/ and
+      // concepts/ hold wiki pages. A page in no wiki folder claims nothing.
+      const inRoot = otherRoots.some(r => page.path.startsWith(`${r}/entities/`) || page.path.startsWith(`${r}/concepts/`));
+      if (!inRoot) continue;
+      relPath = page.path.replace(/\.md$/, '');
     }
+    registerName(titles, page.title, relPath, home);
+    for (const alias of page.aliases ?? []) registerName(aliases, alias, relPath, home);
   }
   return (name: string): StubIdentity => {
     const s = slugify(name, false);
     if (!s) return 'none';
-    if (ambiguousTitles.has(s)) return 'ambiguous';
-    if (pathByTitle.has(s)) return 'match';
-    if (ambiguousAliases.has(s)) return 'ambiguous';
-    if (pathByAlias.has(s)) return 'match';
+    // Home titles, home aliases, then the other folders' titles and aliases.
+    for (const home of [true, false]) {
+      const byTitle = lookupName(titles, s, home);
+      if (byTitle === null) return 'ambiguous';
+      if (byTitle !== undefined) return 'match';
+      const byAlias = lookupName(aliases, s, home);
+      if (byAlias === null) return 'ambiguous';
+      if (byAlias !== undefined) return 'match';
+    }
     return 'none';
   };
 }
@@ -163,6 +172,9 @@ export function buildDissentStubContent(params: {
 
 export interface StubBirthDeps {
   wikiFolder: string;
+  /** The other wiki folders (`core/wiki-roots.ts`): a page with the stub's
+   *  slug in any of them is the same name, and no stub is written. */
+  otherRoots?: readonly string[];
   preserveCase: boolean;
   normalizePath: (p: string) => string;
   fileExists: (path: string) => boolean;
@@ -202,6 +214,14 @@ export async function createDissentStubs(
     const path = stubPath(deps, stub);
     if (claimed.has(path) || deps.fileExists(path)) {
       skipped.push(path);
+      continue;
+    }
+    // The slug may be taken in another wiki folder: that page is the name.
+    const elsewhere = (deps.otherRoots ?? [])
+      .map(root => stubPath({ ...deps, wikiFolder: root }, stub))
+      .find(p => deps.fileExists(p));
+    if (elsewhere !== undefined) {
+      skipped.push(elsewhere);
       continue;
     }
     claimed.add(path);

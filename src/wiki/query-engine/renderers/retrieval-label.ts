@@ -19,6 +19,7 @@
  */
 
 import type { RetrievalLabelData } from '../types';
+import { wikiRelPath } from '../../../core/wiki-roots';
 
 /**
  * Translate the internal arm identifier to a user-facing glyph + text segment.
@@ -109,7 +110,7 @@ export function renderRetrievalLabel(
 
   const detail = messageWrapper.createDiv({ cls: 'llm-wiki-query-retrieval-detail' });
   r.topPaths.forEach(p => {
-    const rel = p.replace(wikiFolder + '/', '').replace('.md', '');
+    const rel = wikiRelPath(p, wikiFolder);
     const pageDiv = detail.createDiv({ cls: 'llm-wiki-query-retrieval-page' });
     pageDiv.setText('📄 [[' + rel + ']]');
   });

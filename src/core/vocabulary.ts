@@ -21,6 +21,7 @@ import type { App } from 'obsidian';
 import type { LLMWikiSettings } from '../types';
 import { collectActiveVocabulary, fold, isDomainTag, unionDomains } from './domain-axis';
 import { getActiveConceptTags, getActiveEntityTags } from './tag-vocab';
+import type { WikiRootsSource } from './wiki-roots';
 
 export type VocabularyKind = 'entity' | 'concept';
 
@@ -42,19 +43,25 @@ function union(first: readonly string[], second: readonly string[]): string[] {
  * prompt. Without `kind` the union over both kinds — the offer for a per-item
  * `domains` choice and for source pages, which carry either.
  */
-export function activeVocabulary(app: App, settings: LLMWikiSettings, kind?: VocabularyKind): string[] {
+export function activeVocabulary(
+  app: App,
+  settings: LLMWikiSettings,
+  kind?: VocabularyKind,
+  /** The engine's cache of the wiki folders, when the caller holds it. */
+  held?: WikiRootsSource,
+): string[] {
   const declared = kind === 'entity'
     ? getActiveEntityTags(settings)
     : kind === 'concept'
       ? getActiveConceptTags(settings)
       : [...getActiveEntityTags(settings), ...getActiveConceptTags(settings)];
-  return union(declared, collectActiveVocabulary(app, settings));
+  return union(declared, collectActiveVocabulary(app, settings, held));
 }
 
-export function activeVocabularyLists(app: App, settings: LLMWikiSettings): VocabularyLists {
+export function activeVocabularyLists(app: App, settings: LLMWikiSettings, held?: WikiRootsSource): VocabularyLists {
   return {
-    entities: activeVocabulary(app, settings, 'entity'),
-    concepts: activeVocabulary(app, settings, 'concept'),
+    entities: activeVocabulary(app, settings, 'entity', held),
+    concepts: activeVocabulary(app, settings, 'concept', held),
   };
 }
 

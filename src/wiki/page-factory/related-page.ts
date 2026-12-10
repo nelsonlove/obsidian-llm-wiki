@@ -36,6 +36,7 @@ import { UNIVERSAL_LINK_CONSTRAINTS } from '../prompts/constraints';
 import { appendToReviewedPage, type MergeContext } from './merge-page';
 import { assembleFinalContent } from './mentions-integration';
 import { generatePageText } from '../../core/generation-ceiling';
+import { heldWikiRootPaths } from '../../core/wiki-roots';
 
 /**
  * Minimal context contract required by `updateRelatedPage`. Mirrors the real
@@ -52,6 +53,8 @@ export interface RelatedPageContext extends MergeContext {
   getClient(): LLMClient | null;
   buildSystemPrompt(mode: 'full' | 'compact' | 'merge' | 'related'): Promise<string>;
   createOrUpdateFile(path: string, content: string): Promise<void>;
+  /** The wiki folders as the engine caches them; computed when absent. */
+  getWikiRoots?: () => ReadonlyArray<{ path: string }>;
 }
 
 /**
@@ -73,14 +76,20 @@ export async function updateRelatedPage(
   // bare title lookup picked whichever the vault listed first — on a measured
   // vault 573 of the rewrites landed on source pages, whose one-note summary
   // then got the entity prompt, the entity's `new_info`, and the entity-page
-  // Mentions budget. Only the two entity folders are candidates here.
-  const relatedFolders = [
-    `${ctx.settings.wikiFolder}/${WIKI_SUBFOLDERS.entities}/`,
-    `${ctx.settings.wikiFolder}/${WIKI_SUBFOLDERS.concepts}/`,
-  ];
-  const page = existingPages.find(
-    p => p.title === pageName && relatedFolders.some(folder => p.path.startsWith(folder)),
-  );
+  // Mentions budget. Only the two entity folders are candidates here, in every
+  // wiki folder (`core/wiki-roots.ts`); a note of the user's never is.
+  const relatedFolders = heldWikiRootPaths(ctx).flatMap(root => [
+    `${root}/${WIKI_SUBFOLDERS.entities}/`,
+    `${root}/${WIKI_SUBFOLDERS.concepts}/`,
+  ]);
+  // Home first, then the other wiki folders in their order: a title in two
+  // folders updates the home page, whatever order the index lists them in.
+  const byTitle = existingPages.filter(p => p.title === pageName);
+  let page: (typeof existingPages)[number] | undefined;
+  for (const folder of relatedFolders) {
+    page = byTitle.find(p => p.path.startsWith(folder));
+    if (page) break;
+  }
 
   if (!page) {
     console.debug('Related page not found:', pageName);
@@ -106,7 +115,7 @@ export async function updateRelatedPage(
   const { frontmatter, body: existingBody } = mergeFrontmatter(
     existingContent,
     sourceSlug ? `sources/${sourceSlug}` : sourceFile.path,
-    incomingTypeTag(ctx.settings, asEntity ? 'entity' : 'concept', newInfo?.type, activeVocabulary(ctx.app as never, ctx.settings, asEntity ? 'entity' : 'concept')),
+    incomingTypeTag(ctx.settings, asEntity ? 'entity' : 'concept', newInfo?.type, activeVocabulary(ctx.app as never, ctx.settings, asEntity ? 'entity' : 'concept', ctx)),
   );
 
   // Issue #131: when the source extracted nothing matching this page, skip the

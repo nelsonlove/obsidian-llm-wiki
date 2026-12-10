@@ -144,3 +144,21 @@ describe('runPreparationPhase', () => {
     expect(result.sourcesNormalizedEntries).toBeGreaterThan(0);
   });
 });
+
+describe('runPreparationPhase — one wiki across several folders (shape 1)', () => {
+  it('lints the page folders of another wiki folder, never the user notes beside them', async () => {
+    const ctx = makeContext(
+      {
+        'wiki/entities/alpha.md': '# Alpha',
+        'topics/music/entities/beta.md': '# Beta',
+        'topics/music/rehearsal notes.md': '# Rehearsal notes',
+      },
+      [],
+      { wikiFolderRows: [{ id: 'r1', type: 'folder', value: 'topics/music' }] },
+    );
+    const result = await runPreparationPhase(ctx);
+    const paths = result.wikiFiles.map(f => f.path);
+    expect(paths).toContain('topics/music/entities/beta.md');
+    expect(paths).not.toContain('topics/music/rehearsal notes.md');
+  });
+});

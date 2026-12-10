@@ -16,6 +16,7 @@ import {
 import { selectCandidateWindow, contextAround } from '../../core/candidate-window';
 import { FixDeadLinkSchema, type FixDeadLink } from '../../llm-sdk/output-schemas';
 import { buildStubFrontmatter } from '../page-factory/stub-page';
+import { stripHomePrefix } from '../../core/wiki-roots';
 
 /** Characters to each side of the dead link that describe what it points to (300 in all, the dedup summary length). */
 const DEAD_LINK_CONTEXT_RADIUS = 150;
@@ -32,7 +33,7 @@ const PLURAL_MAP: Record<string, string> = {
 };
 
 function makeRelPath(path: string, wikiFolder: string): string {
-  return path.replace(wikiFolder + '/', '').replace(/\.md$/i, '');
+  return stripHomePrefix(path, wikiFolder).replace(/\.md$/i, '');
 }
 
 /**
@@ -233,7 +234,7 @@ export async function fixDeadLink(
     ctx.settings,
     ctx.getSchemaContext,
     'lint',
-    activeVocabularyLists(ctx.app, ctx.settings)
+    activeVocabularyLists(ctx.app, ctx.settings, ctx)
   );
   const disableThinking = ctx.settings.disableThinking;
 

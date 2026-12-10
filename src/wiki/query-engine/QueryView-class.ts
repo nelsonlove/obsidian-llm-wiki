@@ -62,6 +62,7 @@ import {
 import { appendCustomQueryInstructions, logCustomInstructionsInjectionContext } from './custom-instructions';
 import { renderCustomInstructionsPanel, type CustomInstructionsPanelHandle } from './renderers/custom-instructions-panel';
 import type { RetrievalLabelData } from './types';
+import { heldWikiRootPaths } from '../../core/wiki-roots';
 
 export const VIEW_TYPE_QUERY = 'llm-wiki-query-view';
 
@@ -890,6 +891,8 @@ export class QueryView extends ItemView {
       this.plugin.settings.language,
       this.plugin.settings.wikiFolder,
       container,
+      // Asked per render: the engine's cached wiki folders, not a new scan.
+      heldWikiRootPaths({ app: this.app, settings: this.plugin.settings, wikiEngine: this.plugin.wikiEngine }).slice(1),
     );
 
     // If reasoning is present, render the collapsible panel first so it
@@ -1357,7 +1360,9 @@ export class QueryView extends ItemView {
 
       const loadedPagesForQuery = await loadRelevantPagesForQueryWithPaths(
         relevantPages,
-        wikiFolder,
+        // Every wiki folder, home first: a page in another folder is read by
+        // its full path (`core/wiki-roots.ts`).
+        heldWikiRootPaths({ app: this.app, settings: this.plugin.settings, wikiEngine: this.plugin.wikiEngine }),
         reader,
         sectionLabels,
         // #855 fix 6. The retrieval scored the full body; the display shows one
@@ -1475,7 +1480,7 @@ export class QueryView extends ItemView {
 
     return loadRelevantPagesForQuery(
       pageTitles,
-      this.plugin.settings.wikiFolder,
+      heldWikiRootPaths({ app: this.app, settings: this.plugin.settings, wikiEngine: this.plugin.wikiEngine }),
       this.plugin.wikiEngine,
       sectionLabels,
       // The terms of the retrieval that produced these titles. This method

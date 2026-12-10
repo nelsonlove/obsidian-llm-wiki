@@ -70,6 +70,43 @@ export interface EngineContext {
    * otherwise a note changes and nothing says why.
    */
   onPageMoved?: (move: PageMove) => void;
+  /**
+   * Fired when the filing step (one wiki across several folders) could not
+   * place a new page and used the home folder. The run's log entry names it.
+   */
+  onFilingFallback?: (fallback: { name: string; reason: string }) => void;
+  /**
+   * Fired once per source in a run when its `wiki-folder:` value names no
+   * wiki folder. The run's log entry lists it under its own label.
+   */
+  onIgnoredWikiFolder?: (notice: { source: string; value: string }) => void;
+  /**
+   * "Ask me" filing: show the model's pick with the other wiki folders and
+   * return the folder to use, or null to keep the pick.
+   */
+  confirmFiling?: (request: {
+    name: string;
+    pageType: 'entity' | 'concept';
+    summary: string;
+    pick: string;
+    folders: string[];
+    /** The run's abort signal: when it fires the modal closes, pick stands. */
+    signal?: AbortSignal;
+  }) => Promise<string | null>;
+  /** True for a user-started ingest; "ask me" filing is asked only then. */
+  isInteractiveRun?: () => boolean;
+  /**
+   * The filing step's state for the current ingest run
+   * (`page-factory/path-resolution.ts` `FilingRunState`): the wiki folders
+   * computed once, same-slug claims, and each source's `wiki-folder:`.
+   */
+  getFilingRun?: () => {
+    roots?: Array<{ path: string; home: boolean; description: string; rowId?: string; rowIndex?: number }>;
+    claims: Map<string, Promise<string | null>>;
+    sourceFolders: Map<string, Promise<string | null>>;
+  } | undefined;
+  /** The wiki folders as the engine caches them between runs. */
+  getWikiRoots?: () => Array<{ path: string; home: boolean; description: string; rowId?: string; rowIndex?: number }>;
   onProgress?: (message: string) => void;
   onDone?: (report: IngestReport) => void;
 }

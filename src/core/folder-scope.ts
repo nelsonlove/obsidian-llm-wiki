@@ -15,6 +15,8 @@
 // Pure and IO-free so the boundary rule can be unit-tested without an Obsidian
 // vault — the call site only supplies two primitives.
 
+import { wikiContentFolders } from './wiki-roots';
+
 /**
  * The string prefix every descendant of a folder shares.
  * Returns '' for the vault root, so `startsWith` accepts every path.
@@ -67,11 +69,15 @@ export function isAtOrInFolderScope(
  */
 export function isExcludedFromSourcePicker(
   path: string,
-  wikiFolder: string,
+  /** The home wiki folder, or every wiki folder (`core/wiki-roots.ts`). */
+  wikiFolder: string | readonly string[],
   configDir: string
 ): boolean {
+  // Roots, home first: only the home folder and the entities/ and concepts/
+  // of every other wiki folder are plugin output (shape 1).
+  const wikiFolders: readonly string[] = typeof wikiFolder === 'string' ? [wikiFolder] : wikiContentFolders(wikiFolder);
   return (
-    isAtOrInFolderScope(path, wikiFolder, false) ||
+    wikiFolders.some(w => isAtOrInFolderScope(path, w, false)) ||
     isAtOrInFolderScope(path, configDir, false)
   );
 }
@@ -89,7 +95,7 @@ export function isInSourceScope(
   filePath: string,
   folderPath: string,
   isRoot: boolean,
-  wikiFolder: string,
+  wikiFolder: string | readonly string[],
   configDir: string
 ): boolean {
   return (
@@ -125,7 +131,7 @@ export function isIngestableSource(
   filePath: string,
   folderPath: string,
   isRoot: boolean,
-  wikiFolder: string,
+  wikiFolder: string | readonly string[],
   configDir: string,
   isUserIgnored: (path: string) => boolean
 ): boolean {

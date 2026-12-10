@@ -7,6 +7,7 @@ import { getText } from '../../../core/i18n';
 import { getSectionLabels } from '../../system-prompts';
 import type { Graph } from '../../../core/monte-carlo-ppr';
 import { LintPhaseContext, ProgrammaticFindings, ScannerPage } from '../types';
+import { heldWikiContentFolders } from '../../../core/wiki-roots';
 
 export interface ProgrammaticInput {
   wikiFiles: Array<{ path: string; basename: string }>;
@@ -43,7 +44,7 @@ export async function runProgrammaticPhase(
   const orphans = scanOrphans(input.pageMap, ctx.settings.wikiFolder);
 
   // 3. Tag vocabulary violations
-  const tagViolations = scanTagViolations(input.pageMap, ctx.settings, activeVocabularyLists(ctx.app as never, ctx.settings));
+  const tagViolations = scanTagViolations(input.pageMap, ctx.settings, activeVocabularyLists(ctx.app as never, ctx.settings, ctx));
 
   // 4. Polluted pages
   const allPages = Array.from(input.pageMap.values()).map(({ path, basename }) => ({
@@ -85,7 +86,9 @@ export async function runProgrammaticPhase(
   // documents. Read each cited primary note once; unreadable notes stay out
   // and their quotes keep being flagged (honest signal).
   const mentionsLabel = getSectionLabels(ctx.settings).mentions_in_source;
-  for (const target of collectCitedRawNoteTargets(input.pageMap, ctx.settings.wikiFolder, mentionsLabel)) {
+  // Pages in another wiki folder's entities/ and concepts/ cite sources too.
+  const otherContentFolders = heldWikiContentFolders(ctx).slice(1);
+  for (const target of collectCitedRawNoteTargets(input.pageMap, ctx.settings.wikiFolder, mentionsLabel, otherContentFolders)) {
     if (sourceMap.has(target) || input.pageMap.has(target)) continue;
     // Blocker fix (DocTpoint review): hold the TFile — vault.read takes a
     // TFile, not a plain { path: string }. The previous duck-typed object
@@ -105,7 +108,7 @@ export async function runProgrammaticPhase(
       /* unreadable note — quote stays flagged */
     }
   }
-  const ungroundedQuotes = scanQuoteGrounding(input.pageMap, sourceMap, ctx.settings.wikiFolder, mentionsLabel);
+  const ungroundedQuotes = scanQuoteGrounding(input.pageMap, sourceMap, ctx.settings.wikiFolder, mentionsLabel, otherContentFolders);
   console.debug(`lintWiki: ${ungroundedQuotes.length} ungrounded quote(s)`);
 
   // 7. Hub link density (Issue #157 / #175, v1.23.0 P1-6) — detects hub

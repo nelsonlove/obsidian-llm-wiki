@@ -144,3 +144,18 @@ describe('cleanIncompletePages (#170)', () => {
     expect(vault.trashed).toContain('wiki/entities/b.md');
   });
 });
+
+// Review of PR #2, round 2, finding 3: startup Phase 3 scans every wiki
+// content folder, not the home folder alone.
+describe('findIncompletePages — other wiki folders', () => {
+  it('scans the extra content folders and nothing else there', async () => {
+    const stuck = '---\ngeneration_complete: false\n---\n# x\n';
+    const vault = buildFakeVault([
+      { path: 'wiki/entities/a.md', content: stuck },
+      { path: 'topics/music/entities/b.md', content: stuck },
+      { path: 'topics/music/rehearsal notes.md', content: stuck },
+    ]);
+    const found = await findIncompletePages(vault as never, 'wiki', ['topics/music/entities', 'topics/music/concepts']);
+    expect(found.map(f => f.path).sort()).toEqual(['topics/music/entities/b.md', 'wiki/entities/a.md']);
+  });
+});

@@ -8,6 +8,7 @@
 import { renderThinkingBlocksUI } from './thinking-block';
 import { normalizeWikiLinkContent, substituteWikiFolderPlaceholder } from '../../../core/prompt-builders';
 import { extractThinkingBlocks } from '../../../core/markdown';
+import { unprefixOtherRootLinks } from '../../../core/wiki-roots';
 
 export interface ThinkingPanelResult {
   /** DOM element to prepend (a <details> collapsible panel) — null when no blocks. */
@@ -42,6 +43,9 @@ export function extractThinkingPanel(
   language: string,
   wikiFolder: string,
   parent: HTMLElement,
+  /** The wiki folders other than the home folder (`core/wiki-roots.ts`). A
+   *  link to one of their pages loses the home prefix the prompt asks for. */
+  otherRoots: readonly string[] = [],
 ): ThinkingPanelResult {
   const lower = content.toLowerCase();
   const hasThinkTags = lower.includes('<think');
@@ -52,7 +56,9 @@ export function extractThinkingPanel(
   // real folder at the very end. Doing these in the wrong order would lose
   // information (substitute first would lock the current folder into history).
   const withPlaceholder = normalizeWikiLinkContent(visibleContent, wikiFolder);
-  const normalized = substituteWikiFolderPlaceholder(withPlaceholder, wikiFolder);
+  const normalized = unprefixOtherRootLinks(
+    substituteWikiFolderPlaceholder(withPlaceholder, wikiFolder), wikiFolder, otherRoots,
+  );
   return {
     thinkingEl: renderThinkingBlocksUI(thinkingBlocks, language, parent),
     normalized,

@@ -24,12 +24,19 @@ import { PageFactory } from './page-factory';
 import { SourceAnalysisLLMSchema, ConversationDedupStatusLLMSchema } from '../llm-sdk/output-schemas';
 import { callLlm } from '../core/llm-dispatch';
 import { localDateStamp } from '../core/format';
+import { heldWikiRootPaths, plannedPagePath, wikiRelPath } from '../core/wiki-roots';
 
 export interface ConversationOrchestration {
   ensureWikiStructure: () => Promise<void>;
   apiDelay: (ms?: number) => Promise<void>;
   generateIndex: () => Promise<void>;
   updateLog: (operation: string, analysis: SourceAnalysis, contradictions: ContradictionInfo[]) => Promise<void>;
+  /**
+   * End-of-run link pass (WikiEngine.repointLinksAfterRun). The summary is
+   * written before its pages are filed, so a new page filed in another wiki
+   * folder (`core/wiki-roots.ts`) is linked by its home path until this runs.
+   */
+  repointLinksAfterRun?: (pagePaths: string[]) => Promise<unknown>;
 }
 
 export interface ConversationHistory {
@@ -248,16 +255,21 @@ CRITICAL RULES:
 
     // Build planned paths before summary so the LLM can reference them
     const convPlannedPaths: string[] = [summaryPath];
+    // An existing page in another wiki folder is linked where it is
+    // (`core/wiki-roots.ts`); a new page is planned in the home folder.
+    const roots = heldWikiRootPaths(this.ctx);
+    const vault = (this.ctx.app as { vault?: { getAbstractFileByPath?: (p: string) => unknown } }).vault;
+    const exists = (p: string) => vault?.getAbstractFileByPath?.(p) != null;
     for (const entity of parsed.entities) {
-      convPlannedPaths.push(`${this.ctx.settings.wikiFolder}/entities/${slugify(entity.name, preserveCase)}.md`);
+      convPlannedPaths.push(plannedPagePath(this.ctx.settings.wikiFolder, roots, 'entities', slugify(entity.name, preserveCase), exists));
     }
     for (const concept of parsed.concepts) {
-      convPlannedPaths.push(`${this.ctx.settings.wikiFolder}/concepts/${slugify(concept.name, preserveCase)}.md`);
+      convPlannedPaths.push(plannedPagePath(this.ctx.settings.wikiFolder, roots, 'concepts', slugify(concept.name, preserveCase), exists));
     }
 
     const createdPagesList = convPlannedPaths.length > 0
       ? convPlannedPaths.map(p => {
-          const relPath = p.replace(this.ctx.settings.wikiFolder + '/', '').replace('.md', '');
+          const relPath = wikiRelPath(p, this.ctx.settings.wikiFolder);
           const name = relPath.split('/').pop() || relPath;
           return `- [[${relPath}|${name}]]`;
         }).join('\n')
@@ -330,7 +342,7 @@ CRITICAL RULES:
     }
 
     this.ctx.onProgress?.(getText(this.ctx.settings.language, 'convGeneratingIndex'));
-    await this.orch.generateIndex();
+    await this.repointThenIndex(parsed, roots.length > 1);
     // The merge triage fires `onContradiction` here too, but nothing collects
     // it for a conversation run yet — the entry and the report say zero.
     await this.orch.updateLog('conversation', parsed, []);
@@ -355,6 +367,19 @@ CRITICAL RULES:
 
     this.ctx.onDone?.(report);
     return report;
+  }
+
+  /**
+   * The summary was written before its pages were filed: re-point its links
+   * (and the pages' own) to where the pages landed, then build the index, as
+   * a file ingest does in the same order. With the home folder alone every
+   * page is where the summary links it, and the link pass is not run.
+   */
+  private async repointThenIndex(parsed: SourceAnalysis, severalFolders: boolean): Promise<void> {
+    if (severalFolders) {
+      await this.orch.repointLinksAfterRun?.([...parsed.created_pages, ...(parsed.updated_pages ?? [])]);
+    }
+    await this.orch.generateIndex();
   }
 
   private async checkDedup(wikiIndex: string, conversationText: string): Promise<string> {

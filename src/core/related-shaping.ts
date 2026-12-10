@@ -92,7 +92,9 @@ export function nameKey(name: string): string {
 
 /** The folder kind a vault-relative page path denotes. */
 export function kindOf(rel: string): RelatedKind {
-  return rel.startsWith('concepts/') ? 'concept' : 'entity';
+  // A page in another wiki folder carries that folder's path in front
+  // (`core/wiki-roots.ts`): `topics/music/concepts/x`.
+  return rel.startsWith('concepts/') || rel.includes('/concepts/') ? 'concept' : 'entity';
 }
 
 /** `Thema/Therapie`, `Th.Therapie`, `Thema: Therapie` → `Therapie`; a bare name stays. */

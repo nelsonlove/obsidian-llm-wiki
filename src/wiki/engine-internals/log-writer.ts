@@ -31,6 +31,7 @@ import { getLogLabels } from '../../core/log-labels';
 import { dedupPages } from './dedup-pages';
 import { buildLogHeader } from '../../core/log-header';
 import { formatBytes, localDateStamp } from '../../core/format';
+import { stripHomePrefix } from '../../core/wiki-roots';
 
 /** Metrics suffix for ingest log H2 line. */
 export interface IngestMetrics {
@@ -101,6 +102,12 @@ export class LogWriter {
      *  a note that changed because the plugin moved a page is not a note the
      *  user edited, and without this line there is no record of the cause. */
     moves?: ReadonlyArray<PageMove>,
+    /** New pages the filing step put in the home folder because it had no
+     *  usable pick (one wiki across several folders). */
+    filingFallbacks?: ReadonlyArray<{ name: string; reason: string }>,
+    /** Source notes whose `wiki-folder:` value names no wiki folder; the
+     *  model filed their pages. One entry per source. */
+    ignoredWikiFolders?: ReadonlyArray<{ source: string; value: string }>,
   ): Promise<void> {
     const logPath = `${this.wikiFolder}/log.md`;
     const { date, time } = this.timestamp();
@@ -122,6 +129,18 @@ export class LogWriter {
       // would be a dead link in the log from the moment it is written.
       entry += `**${labels.movedPages}**：${moves.length} — ` +
         `${moves.map(m => `${this.linkTo(m.to)} ← ${this.withoutWikiFolder(m.from)} · ${m.classification}`).join('; ')}\n\n`;
+    }
+    if (filingFallbacks && filingFallbacks.length > 0) {
+      // The label is in the wiki language (`LogLabels`). Each reason in the
+      // brackets stays English on purpose: it is a diagnostic from the
+      // filing step (no LLM client, a reply that named no folder, …), kept
+      // as written so a bug report can quote it.
+      entry += `**${labels.filingFallbacks}**：${filingFallbacks.length} — ` +
+        `${filingFallbacks.map(f => `${f.name} (${f.reason})`).join('; ')}\n\n`;
+    }
+    if (ignoredWikiFolders && ignoredWikiFolders.length > 0) {
+      entry += `**${labels.ignoredWikiFolders}**：${ignoredWikiFolders.length} — ` +
+        `${ignoredWikiFolders.map(i => `${i.source} (${JSON.stringify(i.value)})`).join('; ')}\n\n`;
     }
     if (metrics?.embeddedImageAnalysis) {
       const image = metrics.embeddedImageAnalysis;
@@ -201,7 +220,7 @@ export class LogWriter {
   }
 
   private withoutWikiFolder(path: string): string {
-    return path.replace(this.wikiFolder + '/', '');
+    return stripHomePrefix(path, this.wikiFolder);
   }
 
   /** Format an ingest metrics suffix: ` · 28s · claude-sonnet-4-5 · 4.2KB`. */

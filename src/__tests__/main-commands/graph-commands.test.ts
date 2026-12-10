@@ -129,6 +129,18 @@ describe('wiki graph — the filter string', () => {
     expect(buildWikiGraphFilter('a"b')).toContain('path:"ab/"');
     expect(buildWikiGraphFilter('a"b')).toContain('-path:"ab/index.md"');
   });
+
+  // Review of PR #2, round 4, finding 6: one wiki across several folders.
+  it('joins every wiki content folder with OR, and still drops the generated files', () => {
+    expect(buildWikiGraphFilter('wiki', ['wiki', 'topics/music/entities', 'topics/music/concepts'])).toBe(
+      '(path:"wiki/" OR path:"topics/music/entities/" OR path:"topics/music/concepts/") ' +
+      '-path:"wiki/index.md" -path:"wiki/log.md"',
+    );
+  });
+
+  it('with the home folder alone the filter is as before', () => {
+    expect(buildWikiGraphFilter('wiki', ['wiki'])).toBe('path:"wiki/" -path:"wiki/index.md" -path:"wiki/log.md"');
+  });
 });
 
 describe('wiki graph — reaching the graph plugin', () => {
@@ -269,6 +281,23 @@ describe('wiki graph — registration', () => {
     (host.settings as unknown as { wikiFolder: string }).wikiFolder = 'second';
     await openWikiGraphForPlugin(host);
     expect(options.search).toContain('path:"second/"');
+  });
+
+  it('shows the other wiki folders\' pages, from the engine\'s wiki folders', async () => {
+    const options: { search?: string } = { search: '' };
+    const host = {
+      app: {
+        internalPlugins: { getPluginById: () => ({ instance: { options } }) },
+        workspace: { getLeavesOfType: () => [], getLeaf: () => makeLeaf() },
+      } as unknown as App,
+      settings: { language: 'en', wikiFolder: 'wiki', tagVocabularyMode: 'default', customEntityTags: '', customConceptTags: '' },
+      wikiEngine: { getWikiRootPaths: () => ['wiki', 'topics/music'] },
+    } as unknown as Parameters<typeof openWikiGraphForPlugin>[0];
+    await openWikiGraphForPlugin(host);
+    expect(options.search).toBe(
+      '(path:"wiki/" OR path:"topics/music/entities/" OR path:"topics/music/concepts/") ' +
+      '-path:"wiki/index.md" -path:"wiki/log.md"',
+    );
   });
 
 });

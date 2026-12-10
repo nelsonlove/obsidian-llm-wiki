@@ -2191,3 +2191,13 @@
   font-size: var(--font-ui-smaller);
   line-height: 1.45;
 }
+
+/* Wiki folders (one wiki across several folders): an invalid row shows its error. */
+.llm-wiki-folder-row .setting-item-description.llm-wiki-folder-row-error {
+  color: var(--text-error);
+}
+
+.llm-wiki-folder-test-result {
+  margin-block-start: 4px;
+  color: var(--text-normal);
+}

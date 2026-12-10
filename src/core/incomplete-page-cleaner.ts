@@ -39,9 +39,11 @@ export interface IncompleteScanResult {
 export async function findIncompletePages(
   app: App,
   wikiFolder: string,
+  /** The other wiki content folders (`wikiContentFolders` minus home). */
+  extraFolders: readonly string[] = [],
 ): Promise<TFile[]> {
-  const prefix = `${wikiFolder}/`;
-  const allFiles = app.vault.getMarkdownFiles().filter(f => f.path.startsWith(prefix));
+  const prefixes = [wikiFolder, ...extraFolders].map(f => `${f}/`);
+  const allFiles = app.vault.getMarkdownFiles().filter(f => prefixes.some(p => f.path.startsWith(p)));
   const incomplete: TFile[] = [];
 
   for (const f of allFiles) {

@@ -27,13 +27,14 @@ import type { DuplicateCandidate } from '../duplicate-detection';
 import { resolveModelForTask } from '../../../core/model-resolver';
 import { parseJsonResponse } from '../../../core/json';
 import { detectRateLimitFailures, formatRateLimitNotice, isRateLimitFailure } from '../../../core/rate-limit';
-import { normalizeLLMPath } from '../../../core/prompt-builders';
+import { normalizeLLMPath, vaultPageExists } from '../../../core/prompt-builders';
 import { renderTemplate } from '../../../core/template-renderer';
 import { PROMPTS } from '../../../prompts';
 import type { LLMClient } from '../../../types';
 import type { LintPhaseContext, DuplicateResult, ScannerPage } from '../types';
 import { DedupResultLLMSchema } from '../../../llm-sdk/output-schemas';
 import { callLlm } from '../../../core/llm-dispatch';
+import { heldWikiRootPaths } from '../../../core/wiki-roots';
 import {
   TOKENS_LINT_DEDUP_LLM,
   NOTICE_RATE_LIMIT,
@@ -662,6 +663,10 @@ async function runDedupChunks(
   }
   retryState.softThrottleDetected = false;
 
+    // A pair may hold a page in another wiki folder (`core/wiki-roots.ts`);
+    // the folders are computed once per chunk, not twice per pair.
+    const wikiRoots = heldWikiRootPaths(ctx);
+    const pageExists = vaultPageExists(ctx.app.vault);
     for (let resultIdx = 0; resultIdx < results.length; resultIdx++) {
       const result = results[resultIdx];
       // v1.24.0: capture the real batch number via the closure. `batchNum`
@@ -679,8 +684,8 @@ async function runDedupChunks(
                typeof d.source === 'string' && d.source.length > 0 &&
                typeof d.reason === 'string'
         ).map(d => ({
-          target: normalizeLLMPath(d.target, ctx.settings.wikiFolder),
-          source: normalizeLLMPath(d.source, ctx.settings.wikiFolder),
+          target: normalizeLLMPath(d.target, ctx.settings.wikiFolder, wikiRoots, pageExists),
+          source: normalizeLLMPath(d.source, ctx.settings.wikiFolder, wikiRoots, pageExists),
           reason: d.reason,
         }))
         // Issue #826: the filter above runs BEFORE `normalizeLLMPath`, so it

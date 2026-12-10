@@ -60,6 +60,16 @@ describe('extractThinkingPanel', () => {
     expect(result.thinkingEl?.tagName).toBe('DETAILS');
     expect(result.normalized).not.toContain('thinking-content');
   });
+
+  // One wiki across several folders: the prompt asks for the home folder in
+  // front of every link, and a page in another wiki folder is not under it.
+  it('links a page in another wiki folder by its own path', () => {
+    const input = 'See [[__WIKI_FOLDER__/topics/music/entities/beta|Beta]] and [[__WIKI_FOLDER__/entities/alpha|Alpha]].';
+    expect(extractThinkingPanel(input, 'en', 'wiki', makeParent(), ['topics/music']).normalized)
+      .toBe('See [[topics/music/entities/beta|Beta]] and [[wiki/entities/alpha|Alpha]].');
+    expect(extractThinkingPanel(input, 'en', 'wiki', makeParent()).normalized)
+      .toBe('See [[wiki/topics/music/entities/beta|Beta]] and [[wiki/entities/alpha|Alpha]].');
+  });
 });
 
 describe('bindWikiLinkClicks', () => {

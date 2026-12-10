@@ -119,12 +119,30 @@ export function correctLinkPollution(content: string): string {
  * normalizeLLMPath('mywiki/entities/llm.md', 'mywiki')
  * // => 'mywiki/entities/llm.md'
  */
-export function normalizeLLMPath(path: string, wikiFolder: string): string {
+export function normalizeLLMPath(
+  path: string,
+  wikiFolder: string,
+  otherRoots?: readonly string[],
+  /** Whether a page exists at a vault path; breaks the tie described below. */
+  exists?: (vaultPath: string) => boolean,
+): string {
   if (!path) return path;
 
   // If path already has the correct prefix, return unchanged
   if (path.startsWith(wikiFolder + '/') || path === wikiFolder) {
     return path;
+  }
+
+  // A page in another wiki folder (`core/wiki-roots.ts`) is already a full
+  // vault path; prefixing it with the home folder would point nowhere.
+  if (otherRoots?.some(r => r !== wikiFolder && r.length > 0 && path.startsWith(r + '/'))) {
+    // Another wiki folder named `wiki` (or under it) makes `wiki/…` read two
+    // ways: that folder, or the legacy prefix for home. The page that exists
+    // wins; home when both or neither exist.
+    if (!path.startsWith('wiki/')) return path;
+    const asHome = wikiFolder + '/' + path.slice(5);
+    if (exists && exists(path) && !exists(asHome)) return path;
+    return asHome;
   }
 
   // If path starts with "wiki/", replace with user's wikiFolder
@@ -134,6 +152,12 @@ export function normalizeLLMPath(path: string, wikiFolder: string): string {
 
   // Otherwise, prepend wikiFolder
   return wikiFolder + '/' + path;
+}
+
+/** The `exists` test of `normalizeLLMPath` over the vault: a page path with
+ *  or without its `.md`. */
+export function vaultPageExists(vault: { getAbstractFileByPath(path: string): unknown }): (vaultPath: string) => boolean {
+  return p => vault.getAbstractFileByPath(p) != null || (!p.endsWith('.md') && vault.getAbstractFileByPath(p + '.md') != null);
 }
 
 /**

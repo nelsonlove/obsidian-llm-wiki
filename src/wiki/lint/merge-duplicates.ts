@@ -249,8 +249,8 @@ export async function mergeDuplicatePages(
   // wiki-relative form, so an ordinary user note linking `[[Foo]]` kept a link
   // into nothing — and after the delete that reference is no longer findable.
   const wikiFolder = ctx.settings.wikiFolder;
-  const sourceRel = sourcePath.replace(wikiFolder + '/', '').replace('.md', '');
-  const targetRel = targetPath.replace(wikiFolder + '/', '').replace('.md', '');
+  const sourceRel = (sourcePath.startsWith(`${wikiFolder}/`) ? sourcePath.slice(wikiFolder.length + 1) : sourcePath).replace(/\.md$/, '');
+  const targetRel = (targetPath.startsWith(`${wikiFolder}/`) ? targetPath.slice(wikiFolder.length + 1) : targetPath).replace(/\.md$/, '');
   const retargeted = await retargetLinksToPage(ctx.app, sourcePath, targetPath);
   const linkNote = retargeted.linksRewritten > 0
     ? ` (${retargeted.linksRewritten} link${retargeted.linksRewritten === 1 ? '' : 's'} retargeted in ${retargeted.filesChanged} file${retargeted.filesChanged === 1 ? '' : 's'})`

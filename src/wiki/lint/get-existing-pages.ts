@@ -2,6 +2,7 @@ import { App } from 'obsidian';
 import { parseFrontmatter, extractBody } from '../../core/frontmatter';
 import { CANDIDATE_WINDOW_TEXT_CHARS } from '../../constants';
 import { isInFolderScope } from '../../core/folder-scope';
+import { wikiContentFolders, wikiRelPath } from '../../core/wiki-roots';
 import type { WikiPageRef } from '../../types';
 
 /** The file shape this module reads. `TFile` satisfies it; so does a plain object. */
@@ -43,7 +44,9 @@ function toWikiPageEntry(
     return null;
   }
 
-  const relPath = file.path.replace(wikiFolder + '/', '').replace('.md', '');
+  // A home page keeps its home-relative link (`entities/x`); a page in another
+  // wiki folder keeps its full vault path, so the link still resolves.
+  const relPath = wikiRelPath(file.path, wikiFolder);
   const body = extractBody(content);
 
   // Issue #592: `title` (below) is the filename slug, not a display name — title-casing a slug can't recover punctuation, spacing, or subscripts a real heading has.
@@ -72,9 +75,11 @@ function toWikiPageEntry(
 }
 
 /** True when a vault path belongs in the wiki page index. */
-function isIndexableWikiPath(path: string, wikiFolder: string): boolean {
+function isIndexableWikiPath(path: string, roots: readonly string[]): boolean {
   return (
-    isInFolderScope(path, wikiFolder, false) &&
+    // Another wiki folder holds wiki pages only in entities/ and concepts/;
+    // the rest of it is the user's own notes (shape 1).
+    wikiContentFolders(roots).some(r => isInFolderScope(path, r, false)) &&
     !path.includes('index.md') &&
     !path.includes('log.md') &&
     !path.includes('/schema/') &&
@@ -93,9 +98,10 @@ function isIndexableWikiPath(path: string, wikiFolder: string): boolean {
  */
 export async function getExistingWikiPages(
   app: App,
-  wikiFolder: string
+  wikiFolder: string,
+  roots?: readonly string[],
 ): Promise<WikiPageRef[]> {
-  return new WikiPageIndex(app, () => wikiFolder).pages();
+  return new WikiPageIndex(app, () => roots && roots.length > 0 ? roots : wikiFolder).pages();
 }
 
 /**
@@ -139,16 +145,22 @@ export async function getExistingWikiPages(
 export class WikiPageIndex {
   private entries = new Map<string, { mtime: number; size: number; entry: WikiPageRef }>();
 
+  /**
+   * `getWikiFolder` returns the home folder, or the list of wiki folders
+   * (roots) with the home folder first (`core/wiki-roots.ts`).
+   */
   constructor(
     private readonly app: App,
-    private readonly getWikiFolder: () => string
+    private readonly getWikiFolder: () => string | readonly string[]
   ) {}
 
   async pages(): Promise<WikiPageRef[]> {
-    const wikiFolder = this.getWikiFolder();
+    const folders = this.getWikiFolder();
+    const roots: readonly string[] = typeof folders === 'string' ? [folders] : folders;
+    const wikiFolder = roots[0] ?? '';
     const files = this.app.vault
       .getMarkdownFiles()
-      .filter(f => isIndexableWikiPath(f.path, wikiFolder));
+      .filter(f => isIndexableWikiPath(f.path, roots));
 
     const pages: WikiPageRef[] = [];
     const seen = new Set<string>();

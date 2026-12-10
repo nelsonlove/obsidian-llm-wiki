@@ -137,5 +137,16 @@ When you output a match, also output "classification": whether the referent itse
 - If it matches an existing page, output: {"match": true, "path": "{{wikiFolder}}/entities/existing-slug.md", "classification": "entity" or "concept"}
 - If no match exists, output: {"match": false, "path": null}
 
-Do NOT create a new name — only match against the existing pages listed above.`,
+Do NOT create a new name — only match against the existing pages listed above.{{folder_choice}}`,
+
+  // The filing step (one wiki across several folders). Appended to
+  // resolveEntityDedup as {{folder_choice}} only when the wiki has more than
+  // one folder; with one folder that placeholder renders as '' and the prompt
+  // is byte-identical to the one above.
+  resolveEntityDedupFolderChoice: `
+
+**Wiki folders:**
+{{wiki_folders}}
+
+**Filing:** The wiki is spread over the folders above. When you output "path", copy it exactly as listed in the existing pages above. Also output "folder": the folder path, exactly as listed, where a NEW page for this entity/concept belongs. Judge from the name, type and summary, and from each folder's description. Output "folder" whether or not you found a match.`,
 };

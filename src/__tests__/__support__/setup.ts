@@ -152,6 +152,14 @@ vi.mock('obsidian', () => ({
     onOpen() {}
     onClose() {}
   },
+  // Input suggest (stubbed — the wiki folders section's folder picker)
+  AbstractInputSuggest: class {
+    constructor() {}
+    close() {}
+    setValue() {}
+    getValue() { return ''; }
+    onSelect() { return this; }
+  },
   // Network requests — tests control return values via vi.mocked(requestUrl)
   requestUrl: vi.fn(),
 }));
